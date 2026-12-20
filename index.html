@@ -66,7 +66,7 @@ body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v14</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v15</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -305,6 +305,20 @@ for (const n in CAPTURED) {
   for (const k of [...UPPER, 'lKn', 'rKn']) p[k] = V(c[k][0] + dx, c[k][1], c[k][2] + dz);
   SHAPE[n] = anatomical(p);
 }
+// Top turn arms. The 48.5 s frame caught Kelly mid-snap, and at the top he has turned to face the beach, which the
+// filmed frame can't express. So the arms are set relative to the board instead, from the median of his top turns at
+// 92, 123, 133 and 137 s (measured against his ankles): front arm long and low, hand down by the knee, a little out
+// and back; back arm reaching forward across the chest at shoulder height with a soft elbow.
+// Board frame here: nose towards -X, up +Y, his front side +Z.
+{
+  const t = SHAPE.top, armTo = (sh, el, wr, to, bend) => {
+    const d = to.clone().normalize(), e = d.clone().add(V(0, -bend, 0)).normalize();
+    t[el] = t[sh].clone().add(e.multiplyScalar(.29));
+    t[wr] = t[el].clone().add(t[sh].clone().add(d.multiplyScalar(.54)).sub(t[el]).normalize().multiplyScalar(.27));
+  };
+  armTo('lSh', 'lEl', 'lWr', V(.12, -.36, .17), .05);
+  armTo('rSh', 'rEl', 'rWr', V(-.36, -.02, -.26), .35);
+}
 // Build a full pose (Vector3s) from a shape: feet on the board, knees re-solved to keep the legs their length
 function fromShape(s, look) {
   const p = {};
@@ -322,7 +336,7 @@ const KEYS = {
   'Bottom turn': {where:'Bottom of the wave, just in front of where it is breaking.',
     cue:'Drop into a deep crouch, chest almost on your front knee, hands low. Then head turns over your lead shoulder up to the lip, arms open wide. Weight on your toes.'},
   'Top turn': {where:'Top of the open face, a couple of metres ahead of the breaking section.',
-    cue:'Stand taller on the way up. At the top, head turns first to look back down the wave, then shoulders and trailing arm swing round, hips follow. Weight onto your heels.'},
+    cue:'Stand taller on the way up. At the top, head turns first to look back down the wave. Front arm long and low, hand down by your knee. Back arm reaches forward across your chest at shoulder height. Hips follow. Weight onto your heels.'},
   'Re-entry': {where:'At the lip, right beside the whitewater.',
     cue:'Drive straight up. At the lip: legs push out straight, lean back over your heels, chest swings round to face the beach, lead arm goes up high. Then land compressed in the foam.'},
   'Pump': {where:'Middle to top of the face, running down the line.',
