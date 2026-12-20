@@ -9,6 +9,7 @@ Slow-motion "surfing t'ai chi". Stand in front of your webcam, watch your avatar
 - Board direction and rail come from the line itself. "New wave" builds a different sequence of moves from the same rules.
 - Chase camera behind the board (Kelly Slater's Pro Surfer style), plus a view from the beach.
 - v5: wave size, rhythm and body positions matched to Kelly Slater footage at Snapper Rocks (frames every 0.5 s).
+- v6: the expert's body positions are measured from that footage with the pose tracker (`poselab.html`), rebuilt on the avatar with feet on the board; default camera is a long lens from the beach, like the footage.
 - "Watch an expert" runs without a camera: the avatar matches the ghost exactly, to check the model of good surfing.
 
-Versions: `index.html` is the latest. Older builds are kept as `v1.html` … `v5.html`.
+Versions: `index.html` is the latest. Older builds are kept as `v1.html` … `v6.html`.
