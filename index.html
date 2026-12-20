@@ -48,7 +48,7 @@ input[type=range]{width:110px;accent-color:var(--acc)}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v9</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v10</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -246,6 +246,32 @@ function placeHead(p, look) {
 }
 const STANCE = .6, FEET = {lAn: [-STANCE / 2, LEN.ank, 0], rAn: [STANCE / 2, LEN.ank, 0], lToe: [-STANCE / 2 - .1, .03, -.15], rToe: [STANCE / 2 - .04, .03, -.18]};
 const UPPER = ['nose', 'earM', 'lSh', 'rSh', 'lEl', 'rEl', 'lWr', 'rWr', 'lHip', 'rHip'];
+// Keep the trunk within what a body does on a surfboard, from the measured shoulder and hip lines in the footage:
+// Kelly's shoulders and hips turn together (twist mostly -16..+31°) and open towards the nose; hips stay near level.
+// Angles: yaw 0 = square to the wave (side-on), + = chest turning towards the nose; tilt + = right side higher.
+const DEG = Math.PI / 180, wrapA = a => ((a + 540) % 360) - 180;
+const yawOfL = v => Math.atan2(-v.z, v.x) / DEG, tiltOfL = v => Math.atan2(v.y, Math.hypot(v.x, v.z)) / DEG;
+const lineOf = (yaw, tilt) => V(Math.cos(tilt * DEG) * Math.cos(yaw * DEG), Math.sin(tilt * DEG), -Math.cos(tilt * DEG) * Math.sin(yaw * DEG));
+const TRUNK = {hipYaw: [-20, 65], hipTilt: [-12, 12], twist: [-35, 45], shTilt: [-25, 25], spineMax: 60};
+function anatomical(p) {
+  const hipM = p.lHip.clone().add(p.rHip).multiplyScalar(.5), shM0 = p.lSh.clone().add(p.rSh).multiplyScalar(.5);
+  const hp = p.rHip.clone().sub(p.lHip), sh0 = p.rSh.clone().sub(p.lSh).normalize();
+  const hipYaw = CL(yawOfL(hp), ...TRUNK.hipYaw), hipTilt = CL(tiltOfL(hp), ...TRUNK.hipTilt);
+  const twist = CL(wrapA(yawOfL(sh0) - yawOfL(hp)), ...TRUNK.twist), shTilt = CL(tiltOfL(sh0), ...TRUNK.shTilt);
+  const hipD = lineOf(hipYaw, hipTilt), shD = lineOf(hipYaw + twist, shTilt);
+  let sp = shM0.clone().sub(hipM).normalize(); const lean = Math.acos(CL(sp.y, -1, 1)) / DEG;
+  if (lean > TRUNK.spineMax) { const h = V(sp.x, 0, sp.z).normalize(); sp = h.multiplyScalar(Math.sin(TRUNK.spineMax * DEG)).add(V(0, Math.cos(TRUNK.spineMax * DEG), 0)); }
+  const q = new THREE.Quaternion().setFromUnitVectors(sh0, shD); // arms turn with the corrected shoulders
+  const o = {lKn: p.lKn, rKn: p.rKn, nose: p.nose, earM: p.earM};
+  o.lHip = hipM.clone().addScaledVector(hipD, -LEN.hipW / 2); o.rHip = hipM.clone().addScaledVector(hipD, LEN.hipW / 2);
+  const shM = hipM.clone().addScaledVector(sp, LEN.torso);
+  o.lSh = shM.clone().addScaledVector(shD, -LEN.shW / 2); o.rSh = shM.clone().addScaledVector(shD, LEN.shW / 2);
+  for (const s of ['l', 'r']) {
+    const ua = p[s + 'El'].clone().sub(p[s + 'Sh']).applyQuaternion(q), fa = p[s + 'Wr'].clone().sub(p[s + 'El']).applyQuaternion(q);
+    o[s + 'El'] = o[s + 'Sh'].clone().add(ua); o[s + 'Wr'] = o[s + 'El'].clone().add(fa);
+  }
+  return o;
+}
 // Centre the body over the board (keeps the measured shape and lean, drops the camera's depth error), feet pinned
 const SHAPE = {};
 for (const n in CAPTURED) {
@@ -253,7 +279,7 @@ for (const n in CAPTURED) {
   const dx = CL(hx, -.12, .12) - hx, dz = CL(hz * .25, -.08, .08) - hz;
   const p = {};
   for (const k of [...UPPER, 'lKn', 'rKn']) p[k] = V(c[k][0] + dx, c[k][1], c[k][2] + dz);
-  SHAPE[n] = p;
+  SHAPE[n] = anatomical(p);
 }
 // Build a full pose (Vector3s) from a shape: feet on the board, knees re-solved to keep the legs their length
 function fromShape(s, look) {
@@ -435,7 +461,7 @@ function setProfiles(kind) {
 }
 const curlAt = x => x < -4 ? .6 * SS(x, -40, -4) : x < 0 ? .6 + .4 * (x + 4) / 4 : 1 + SS(x, 0, 3.5); // open shoulder → feathering in the pocket → lip pitching a couple of metres behind the surfer → whitewater pile
 const blendP = (P0, P1, P2, c) => {
-  const [A, B, t] = c <= 1 ? [P0, P1, c] : [P1, P2, c - 1];
+  const [A, B, t] = c <= 1 ? [P0, P1, SS(c, .55, 1)] : [P1, P2, c - 1]; // the lip stays unthrown until close to the curl, then throws quickly
   return new THREE.SplineCurve(A.map((p, i) => new THREE.Vector2(p[0] + (B[i][0] - p[0]) * t, p[1] + (B[i][1] - p[1]) * t)));
 };
 const XS = -90, XE = 45, NX = 270, NA = 90, NB = 30;
@@ -574,7 +600,7 @@ puffs = makePuffs(puffList); waveGroup.add(puffs);
 if (kind === 'barrel') {
   const NXC = 60, NR = 10, pos = [], uv = [], idx = [], edge = [];
   for (let i = 0; i <= NXC; i++) {
-    const x = -3.6 + 6.8 * i / NXC, top = colAt(x, 1), bot = colAt(x, .3).add(V(0, 0, .25));
+    const x = -2.8 + 6 * i / NXC, top = colAt(x, 1), bot = colAt(x, .3).add(V(0, 0, .25));
     for (let j = 0; j <= NR; j++) {
       const t = j / NR, p = top.clone().lerp(bot, t); p.z += Math.sin(t * Math.PI) * .35 * Math.min(1, curlAt(x)); // bowed outwards
       pos.push(p.x, p.y, p.z); uv.push(x / 2 + (i / NXC) * 10, t); edge.push(Math.min(1, i / 8, (NXC - i) / 8));
@@ -951,7 +977,7 @@ function frame(now) {
   const tsec = now / 1000;
   if (mode === 'cam') track(now);
   if (!paused) { step(dt); flow += dt * (.15 + speed * 1.4); simT += dt * speed; }
-  const gp = ghostPose();
+  const gp = ghostPose(); window.__gp = gp;
   let up = null;
   if (mode === 'cam') up = userPose; else if (mode === 'demo') up = demoPose();
   let per = null;
@@ -980,7 +1006,7 @@ function frame(now) {
   // The board lies on the water; the rider stands out from it, a little more upright than the face
   const basis = Y => { const f = nose.clone().addScaledVector(Y, -nose.dot(Y)).normalize(), X = f.multiplyScalar(-dir);
     return new THREE.Quaternion().setFromRotationMatrix(M4.makeBasis(X, Y, X.clone().cross(Y))); };
-  const qBoard = basis(n), qRider = basis(UP.clone().multiplyScalar(.3).add(n.clone().multiplyScalar(.7)).normalize());
+  const qBoard = basis(n), qRider = new THREE.Quaternion().setFromUnitVectors(n, UP.clone().multiplyScalar(.3).add(n.clone().multiplyScalar(.7)).normalize()).multiply(qBoard); // the body's frame comes from the board's, tipped a little towards upright, so it never comes off the board
   rig.position.copy(pos).addScaledVector(n, .03);
   rig.quaternion.copy(qRider);
   const h0 = V(v0.x, 0, v0.z).normalize(), h1 = V(v1.x, 0, v1.z).normalize();
@@ -1040,6 +1066,7 @@ $('restart').onclick = restart;
 $('newwave').onclick = () => { seed = Math.floor(Math.random() * 1e6); buildWave(Math.random() < .5 ? 'barrel' : 'crumble'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind]; toast('New wave · ' + WNAME[waveKind].toLowerCase()); };
 $('wtype').onclick = () => { buildWave(waveKind === 'barrel' ? 'crumble' : 'barrel'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind]; };
 addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Go'); } });
+window.__dbg = () => { const w = v => ghostG.localToWorld(v.clone()).toArray().map(x => +x.toFixed(2)); const b = new THREE.Vector3(); boardMesh.getWorldPosition(b); return {rig: rig.position.toArray().map(x => +x.toFixed(2)), board: b.toArray().map(x => +x.toFixed(2)), lAn: w(window.__gp.lAn), rAn: w(window.__gp.rAn), hipM: w(window.__gp.hipM), ghostGrot: ghostG.rotation.toArray().slice(0,3).map(x=>+x.toFixed(2)), bodyRot: body.rotation.toArray().slice(0,3).map(x=>+x.toFixed(2))}; };
 window.__surf = {setView: v => view = v, wave: k => { buildWave(k); ride = makeRide(seed); restart(); }, get state() { return {turn: window.__turn, T, key: holding && holding.key, nextKey, match, results: results.length, mode, rail}; }, ride: () => ride, setT: t => { T = t; holding = null; nextKey = keyList().findIndex(k => k.t > t); if (nextKey < 0) nextKey = keyList().length; }, pause: v => paused = v};
 }
 </script>
