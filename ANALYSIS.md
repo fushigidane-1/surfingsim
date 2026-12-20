@@ -127,6 +127,47 @@ The biggest change: v15 had the expert crouched much too low everywhere (knees a
 
 Knee angles in the game come out about 10° more bent than Kelly's at the same hip height. The game uses a fixed 0.6 m stance, a little wider than Kelly's measured median (about 0.57 m scaled), and the tracker tends to read legs straighter than they are.
 
+## The turn at the lip, at 0.1 s (v17)
+
+Luke pointed out that at half-second sampling the top turns were being missed. At around 15 s, for example, Kelly's front arm turns about 180° and his whole upper body opens to face the beach, and this happens three times in the first 20 s. A half-second grid catches at most one frame of a movement that takes under a second.
+
+**Sampling:**
+- **Events:** every frame labelled S (top turn or snap) was grouped into events (S frames less than 1 s apart count as one): 31 events.
+- **Frames:** each event was tracked every **0.1 s**, from 1.2 s before its first S frame to 0.8 s after its last. That's 739 frames, of which 655 were tracked.
+- **Cuts:** the video cuts between camera shots, and a pose must not be averaged across a cut. Each frame was shrunk to 32×18 grey pixels. A jump of more than 22 grey levels (out of 255) between consecutive frames marks a cut. Only the shot containing the S frame is used.
+- **Glitch to avoid:** during one run YouTube autoplayed the next video in the same tab and the video changed under the script. Fix: switch off autoplay. Save the results to `localStorage` as you go, so they survive a reload. Afterwards, re-check every sampled frame's thumbnail against the right video; none had changed.
+
+**Measuring in the camera's frame:**
+- **Why:** in turns the feet are usually lost in spray, so the board frame often can't be built. The beach camera, though, looks roughly straight at the wave.
+- **Axes:** x is to the right of the picture, which is towards the breaking part since he travels left. y is up. z is towards the camera, which is the beach.
+- **Angles measured:**
+  - **Chest direction:** the horizontal direction his chest faces, worked out from the shoulders and hips. 0° = facing the beach, 180° = facing the wave, +90° = facing down the line.
+  - **Arm direction:** for each arm, which way it points (wrist relative to shoulder) and how far it is raised or lowered.
+- **Lining up the turns:** τ = 0 is the first frame where his chest comes within 45° of facing the beach, having faced the wave (over 100°) within the previous 1.3 s. 22 events qualify. Angles are combined per 0.1 s step with a circular median.
+
+**Kelly's median top turn (22 turns):**
+
+| τ (s) | Chest | Front arm | Back arm |
+|---|---|---|---|
+| −0.8 | 155° (faces the wave) | down the line, 14° below level | back towards the breaking part, 15° below level |
+| −0.5 | 139° | starting to swing across, 28° below level | swinging forward |
+| −0.3 | 92° (faces down the line) | swinging across, low (71° below level) | forward down the line, level |
+| −0.1 | 55° | now pointing back towards the breaking part, 64° below level | forward, 5° below level |
+| 0 | 36° | towards the breaking part, 47° below level | forward, 15° below level |
+| +0.2 | 0° (faces the beach) | towards the breaking part, level | towards the beach, 27° below level |
+| +0.3/+0.4 | about 0° | towards the breaking part, **raised 17–18°** | down by his side, about 30° below level |
+| +0.6 | about 0° | towards the breaking part, 23° below level | 33° below level |
+
+So over about 0.7 s his chest swings about 160°, from facing the wave to facing the beach. The front arm sweeps low across his body and comes up behind him, pointing back at the breaking part. The back arm comes forward and then drops to his side.
+
+**What the board does:** in frames where the ankles are visible, the board's nose points down the line until τ ≈ −0.3 (about 90°). It's side-on to the camera at τ ≈ 0, and points back at the breaking part (−55° to −98°) from τ = +0.1 to +0.5. The board turns about 180°, and the body turns with it.
+
+**How v17 does it:**
+- **Board swing:** the game used to set the board's direction purely from the direction it travels, so it could never point back at the breaking part (that needs it to move back faster than the wave peels, 6 m/s). Each step of a move can now carry a `spin`, an extra swing of the board about the face's normal. For the top turn, spin is 80° at the turn and 150° just after, then 100°. For the re-entry, it's 90°, 150° and 115°.
+- **Three new poses:** `reach` (τ −0.9 to −0.5), `turn` (τ −0.1 to +0.1) and `follow` (τ +0.2 to +0.4). Each is the median of the board-frame poses of the 0.1 s frames in that window. `turn` is lifted 0.15 m, as `top` is. In `follow`, the toe-to-heel lean is halved, and the back arm is set from the camera-frame result above because the joint median left it hanging.
+- **Timing:** top turns and re-entries now run project → reach (0.4 s) → turn (0.35 s, the key moment) → follow (0.3 s) → land (0.4 s) → exit.
+- **Check:** `tools/turn_profile.py` puts the game's chest and arm angles through a turn into the same camera frame, for the same τ steps. v17 matches Kelly's profile within about 20° at every step from −0.6 to +0.6 s, and the front arm rises above level at +0.2 to +0.3 s as his does.
+
 ## Where on the wave each move happens (v12)
 
 - **Measurement:** for each tracked frame, the code scanned from Kelly's feet towards the breaking part of the wave (to the right of the picture) for the first column that is more than 35% whitewater. Whitewater means pixels with all colour channels above 175 and little colour difference between them, sampled from hip height down to the feet. Image distance was turned into metres using his leg length.
