@@ -179,31 +179,39 @@ const ease = t => t < .5 ? 2*t*t : 1 - (-2*t + 2)**2 / 2;
 // twist: shoulders vs feet (- = lead shoulder towards the wave, + = chest swings round towards the nose/beach).
 // look: head on top of the shoulders (+ = over the lead shoulder). pitch: + = eyes up. lean/cz: weight on toes (-) or heels (+).
 const POSE = {
-  trim:     {hipH:.8, w:.64, lean:-.12, side:0, cz:0, cx:0, twist:-.1, hipTwist:0, look:1.0, pitch:-.05,
-             la:[[-.75,-.45,-.45],[-.8,-.3,-.5]], ra:[[.5,-.8,-.3],[.3,-.8,-.5]]},
-  drop:     {hipH:.66, lean:-.25, cz:-.04, twist:-.15, hipTwist:-.05, look:1.0, pitch:-.3, la:[[-.65,-.6,-.45],[-.6,-.6,-.5]], ra:[[.35,-.8,-.45],[.15,-.75,-.6]]},
-  bottom:   {hipH:.55, lean:-.32, cz:-.08, twist:-.6, hipTwist:-.25, look:1.05, pitch:.6, la:[[-.35,-.55,-.75],[-.25,-.45,-.85]], ra:[[.35,-.85,-.35],[.25,-.9,-.3]]},
-  project:  {hipH:.88, lean:-.12, cz:-.02, twist:-.45, hipTwist:-.3, look:.9, pitch:.45, la:[[-.7,.05,-.7],[-.6,.25,-.75]], ra:[[.4,-.45,-.8],[.2,-.3,-.93]]},
-  top:      {hipH:.7, lean:.22, cz:.06, side:.04, twist:.95, hipTwist:.4, look:.6, pitch:-.4, la:[[.3,-.5,-.8],[.55,-.4,-.7]], ra:[[-.25,-.3,-.92],[-.6,-.25,-.75]]},
-  exit:     {hipH:.82, lean:-.08, twist:.35, hipTwist:.15, look:.85, pitch:-.25, la:[[-.75,-.35,-.4],[-.75,-.2,-.5]], ra:[[.45,-.6,-.45],[.25,-.55,-.6]]},
-  snap:     {hipH:.64, lean:.3, cz:.08, side:.05, twist:1.15, hipTwist:.5, look:.6, pitch:-.5, la:[[.25,-.6,-.75],[.5,-.55,-.65]], ra:[[-.4,-.15,-.9],[-.75,0,-.65]]},
-  pumpUp:   {hipH:.66, lean:-.15, twist:-.15, hipTwist:-.05, look:1.0, pitch:0, la:[[-.65,-.3,-.6],[-.7,-.1,-.6]], ra:[[.4,-.6,-.6],[.2,-.5,-.75]]},
-  pumpDown: {hipH:.87, lean:-.22, twist:-.05, look:1.0, pitch:-.15, la:[[-.7,-.65,-.3],[-.75,-.55,-.35]], ra:[[.45,-.85,-.2],[.3,-.85,-.35]]},
-  cutback:  {hipH:.64, lean:.25, cz:.06, twist:1.1, hipTwist:.5, look:.65, pitch:-.2, la:[[-.45,-.8,.35],[-.35,-.9,.25]], ra:[[.6,-.2,.7],[.5,-.1,.8]]},
-  cutArc:   {hipH:.68, lean:.2, cz:.05, twist:.9, hipTwist:.6, look:.7, pitch:-.1, la:[[-.4,-.8,.4],[-.3,-.9,.3]], ra:[[.55,-.3,.7],[.45,-.2,.8]]},
-  rebound:  {hipH:.58, lean:-.2, cz:-.04, twist:-.35, hipTwist:.1, look:.9, pitch:.1, la:[[-.6,-.4,-.65],[-.5,-.3,-.75]], ra:[[.3,-.7,-.6],[.1,-.6,-.75]]},
+  // Between turns: medium crouch, torso upright, arms out wide at waist height
+  trim:     {hipH:.74, w:.64, lean:-.08, side:0, cz:0, cx:0, twist:-.1, hipTwist:0, look:1.0, pitch:-.05,
+             la:[[-.85,-.45,-.15],[-.8,-.5,.1]], ra:[[.85,-.45,.15],[.8,-.5,.2]]},
+  // Dropping to the bottom: extreme crouch, chest almost on the front knee, hands low by the rails
+  drop:     {hipH:.5, lean:-.45, cz:-.05, twist:-.15, hipTwist:-.05, look:1.0, pitch:.1, la:[[-.5,-.8,-.3],[-.3,-.9,-.3]], ra:[[.3,-.9,-.2],[.2,-.95,-.2]]},
+  // Bottom turn: still low, head over the lead shoulder up at the lip, arms spread wide like wings
+  bottom:   {hipH:.55, lean:-.3, cz:-.06, twist:-.5, hipTwist:-.2, look:1.05, pitch:.55, la:[[-.9,-.2,-.35],[-.9,-.05,-.3]], ra:[[.85,-.3,.2],[.8,-.4,.3]]},
+  // Driving up the face: legs extending, arms wide and rising
+  project:  {hipH:.8, lean:-.15, cz:-.02, twist:-.4, hipTwist:-.25, look:.95, pitch:.45, la:[[-.85,.15,-.4],[-.8,.35,-.3]], ra:[[.8,-.1,.4],[.7,-.2,.5]]},
+  // Snap at the lip: legs extended, leaning back over the heels, chest swung round to the beach, lead arm up high, rear arm back
+  snap:     {hipH:.86, lean:.4, cz:.1, side:.05, twist:1.1, hipTwist:.5, look:.6, pitch:-.4, la:[[-.3,.8,.2],[-.2,.95,.1]], ra:[[.7,-.4,.5],[.6,-.5,.6]]},
+  // Carving top turn: same idea, less vertical
+  top:      {hipH:.74, lean:.25, cz:.06, side:.04, twist:.9, hipTwist:.4, look:.6, pitch:-.35, la:[[-.5,.4,.3],[-.4,.6,.3]], ra:[[.75,-.35,.45],[.65,-.45,.5]]},
+  // Landing back in the foam: compressed, torso upright, arms out low
+  land:     {hipH:.56, lean:-.1, cz:0, twist:.3, hipTwist:.15, look:.85, pitch:-.2, la:[[-.85,-.4,-.25],[-.8,-.5,-.1]], ra:[[.8,-.45,.3],[.75,-.5,.35]]},
+  exit:     {hipH:.66, lean:-.12, twist:.2, hipTwist:.1, look:.9, pitch:-.2, la:[[-.85,-.4,-.3],[-.8,-.45,-.1]], ra:[[.8,-.45,.3],[.75,-.5,.35]]},
+  pumpUp:   {hipH:.6, lean:-.2, twist:-.15, hipTwist:-.05, look:1.0, pitch:0, la:[[-.85,-.25,-.4],[-.8,-.1,-.4]], ra:[[.8,-.4,.3],[.7,-.35,.4]]},
+  pumpDown: {hipH:.8, lean:-.22, twist:-.05, look:1.0, pitch:-.15, la:[[-.8,-.6,-.2],[-.75,-.6,-.1]], ra:[[.75,-.65,.2],[.7,-.7,.25]]},
+  cutback:  {hipH:.62, lean:.25, cz:.06, twist:1.1, hipTwist:.5, look:.65, pitch:-.2, la:[[-.45,-.8,.35],[-.35,-.9,.25]], ra:[[.6,-.2,.7],[.5,-.1,.8]]},
+  cutArc:   {hipH:.66, lean:.2, cz:.05, twist:.9, hipTwist:.6, look:.7, pitch:-.1, la:[[-.4,-.8,.4],[-.3,-.9,.3]], ra:[[.55,-.3,.7],[.45,-.2,.8]]},
+  rebound:  {hipH:.55, lean:-.2, cz:-.04, twist:-.35, hipTwist:.1, look:.9, pitch:.1, la:[[-.85,-.35,-.35],[-.8,-.3,-.3]], ra:[[.8,-.45,.3],[.7,-.4,.4]]},
 };
 for (const n in POSE) POSE[n] = {...POSE.trim, ...POSE[n]};
 // Key moments you are scored on: where on the wave they happen, and what the body does
 const KEYS = {
   'Bottom turn': {where:'Bottom of the wave, where it flattens out.',
-    cue:'Lowest point of the ride, knees past 90°. Head turns first, over your lead shoulder up to the lip. Then shoulders. Front hand reaches to the wave. Weight on your toes.'},
+    cue:'Drop into a deep crouch, chest almost on your front knee, hands low. Then head turns over your lead shoulder up to the lip, arms open wide. Weight on your toes.'},
   'Top turn': {where:'Top third of the face.',
     cue:'Stand taller on the way up. At the top, head turns first to look back down the wave, then shoulders and trailing arm swing round, hips follow. Weight onto your heels.'},
-  'Re-entry': {where:'At the lip, in the pocket right next to the curl.',
-    cue:'Drive straight up. At the lip the front shoulder leads, head and eyes follow it round, legs push through while you stay low.'},
+  'Re-entry': {where:'At the lip, right beside the whitewater.',
+    cue:'Drive straight up. At the lip: legs push out straight, lean back over your heels, chest swings round to face the beach, lead arm goes up high. Then land compressed in the foam.'},
   'Pump': {where:'Middle to top of the face, running down the line.',
-    cue:'Push down as you go down the face: legs straighten, arms press down. Fold up as you climb. Eyes stay down the line.'},
+    cue:'Push down as you go down the face: legs straighten, arms press down. Fold up as you climb. Torso upright, arms wide, eyes down the line.'},
   'Cutback': {where:'Out on the flat shoulder, away from the curl.',
     cue:'Weight onto your heels. Head and front shoulder turn right round to look back at the whitewater. Front hand reaches down to the water.'},
   'Rebound': {where:'Where the cutback meets the whitewater.',
@@ -211,11 +219,11 @@ const KEYS = {
 };
 // Maneuvers as steps of [seconds, metres along the wave (+ = falling back towards the curl), height on the face 0..1, pose, key]
 const MAN = {
-  trim:    [[.6,-1.6,.6,'trim']],
-  bottom:  [[.35,-.2,.12,'drop'],[.3,-.2,.02,'bottom','Bottom turn'],[.35,-.2,.42,'project']],
-  top:     [[.35,0,.7,'project'],[.3,0,.76,'top','Top turn'],[.4,-1.0,.45,'exit']],
-  reentry: [[.3,.7,.76,'project'],[.25,.5,.8,'snap','Re-entry'],[.4,.2,.42,'exit']],
-  pump:    [[.45,-1.4,.75,'pumpUp'],[.45,-1.6,.4,'pumpDown','Pump']],
+  trim:    [[.5,-1.4,.55,'trim']],
+  bottom:  [[.4,-.2,.1,'drop'],[.25,-.2,.02,'bottom','Bottom turn'],[.3,-.1,.45,'project']],
+  top:     [[.25,0,.72,'project'],[.25,0,.78,'top','Top turn'],[.4,-.8,.4,'exit']],
+  reentry: [[.25,.5,.8,'project'],[.2,.6,.86,'snap','Re-entry'],[.35,1.6,.4,'land'],[.3,.6,.25,'land']],
+  pump:    [[.4,-1.2,.7,'pumpUp'],[.4,-1.4,.4,'pumpDown','Pump']],
   cutback: [[.4,-1.2,.35,'drop'],[.45,-.6,.72,'project'],[.45,2.8,.6,'cutback','Cutback'],[.5,4.4,.35,'cutArc'],[.35,1.5,.22,'rebound','Rebound'],[.4,-1.2,.3,'trim']],
 };
 const C = 6; // how fast the wave peels along the beach, m/s
@@ -223,31 +231,31 @@ function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.im
 // Build one ride: the surfer reads the wave and picks moves that fit where they are
 function makeRide(seed) {
   const r = rng(seed), kf = [];
-  let t = 0, x = 0, h = .8;
+  let t = 0, x = -1, h = .7;
   kf.push({t, x, h, pose: 'trim'});
   const add = name => { for (const [dt, dx, hh, pose, key] of MAN[name]) { t += dt; x += dx; h = hh; kf.push({t, x, h, pose, key}); } };
   add('trim');
   let keys = 0, run = false;
   const count = () => kf.filter(k => k.key).length;
   while (count() < 10) {
-    if (x < -11) { add('cutback'); run = false; continue; }          // out on the shoulder: cut back to the curl
-    if (x > 1.5 || run) { add('pump'); continue; }                   // too deep, or running down the line
+    if (x < -9) { add('cutback'); run = false; continue; }           // out on the shoulder: cut back to the foam
+    if (x > 1 || run) { add('pump'); continue; }                     // caught by the foam, or running down the line
     add('bottom');
-    if (x > -4.5 && r() < .6) add('reentry'); else add('top');       // the lip is best hit in the pocket
-    if (x < -2 && r() < .4) run = true;                              // sometimes run out to the shoulder
+    if (x > -5 && x < -1 && r() < .75) add('reentry'); else add('top'); // near the foam: hit the lip and land back in it
+    if (x < -2 && r() < .25) run = true;                             // sometimes run out to the shoulder
     else if (r() < .3) add('pump');
   }
   add('trim');
   return kf;
 }
-let ride = makeRide(6), seed = 6;
+let ride = makeRide(43), seed = 43;
 
 // ---------- Scene ----------
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({canvas, antialias: true, preserveDrawingBuffer: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
-const HORIZON = new THREE.Color(0xcfe9ef);
+const HORIZON = new THREE.Color(0xc9d6dc); // overcast, as in the footage
 scene.fog = new THREE.Fog(HORIZON, 40, 140);
 const cam = new THREE.PerspectiveCamera(55, 1, .05, 400);
 const SUN = V(-.35, .42, -.84).normalize(); // low, behind the wave: lights the crest from behind
@@ -261,8 +269,8 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.Shader
   vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
   fragmentShader: `uniform vec3 uSun; varying vec3 vD;
     void main(){ float h = max(vD.y, 0.);
-      vec3 c = mix(vec3(.81,.91,.94), vec3(.24,.55,.8), pow(h, .55));
-      c += vec3(1.,.9,.7) * pow(max(dot(vD, uSun), 0.), 64.) * .8;
+      vec3 c = mix(vec3(.79,.84,.86), vec3(.5,.6,.7), pow(h, .6));
+      c += vec3(1.,.95,.88) * pow(max(dot(vD, uSun), 0.), 8.) * .12;
       gl_FragColor = vec4(c, 1.); }`
 })));
 
@@ -289,18 +297,19 @@ const waterMat = new THREE.ShaderMaterial({
       if (dot(N, Vd) < 0.) N = -N;
       float fres = .02 + .98*pow(1. - max(dot(N, Vd), 0.), 5.);
       vec3 R = reflect(-Vd, N);
-      vec3 sky = mix(vec3(.78,.9,.94), vec3(.3,.58,.8), clamp(R.y, 0., 1.));
-      vec3 deep = vec3(.01,.16,.24), shallow = vec3(.03,.36,.44), glow = vec3(.2,.78,.66);
-      vec3 col = mix(deep, shallow, clamp(vW.y/3.2, 0., 1.));
+      vec3 sky = mix(vec3(.78,.83,.86), vec3(.52,.6,.68), clamp(R.y, 0., 1.));
+      vec3 deep = vec3(.03,.2,.25), shallow = vec3(.07,.4,.43), glow = vec3(.25,.66,.6);
+      vec3 col = mix(deep, shallow, clamp(vW.y/2.1, 0., 1.));
       float back = .45 + .55*pow(max(dot(-Vd, uSun), 0.), 2.);
       col = mix(col, glow, clamp(vThin, 0., 1.)*back*.85);
       col = mix(col, sky, fres*.9);
-      col += pow(max(dot(N, normalize(uSun + Vd)), 0.), 220.)*vec3(1.,.95,.85)*1.2;
+      col += pow(max(dot(N, normalize(uSun + Vd)), 0.), 120.)*vec3(1.,.97,.92)*.35;
       float streak = smoothstep(.62, .92, fbm(vec2(vUv.x*1.5, vUv.y*9. - uFlow*2.)))*(1. - vFoam);
       col = mix(col, vec3(.85,.95,.97), streak*.22);
       float fn = fbm(vUv*vec2(2.,3.) + vec2(uFlow*.15, -uFlow*.8));
-      float f = smoothstep(.45, .7, vFoam + (fn - .5)*.8)*step(.02, vFoam);
-      col = mix(col, vec3(.94,.97,.98), f);
+      float f = smoothstep(.4, .65, vFoam + (fn - .5)*.8)*step(.02, vFoam);
+      vec3 foamC = vec3(.95,.97,.98) * (.68 + .32 * max(dot(N, normalize(vec3(.3,.85,.45))), 0.)) * (.9 + .2 * fn);
+      col = mix(col, foamC, f);
       float fd = smoothstep(uNear, uFar, length(cameraPosition - vW));
       gl_FragColor = vec4(mix(col, uFog, fd), 1.);
     }`
@@ -318,13 +327,14 @@ const world = new THREE.Group(); scene.add(world);
 // The wave: a cross-section profile swept along X. It peels: open shoulder far ahead (-X), lip throwing near the surfer, whitewater behind (+X).
 // Profiles are (z, y) control points. A = flat water → face → crest → lip, B = crest → back of the wave.
 const PA0 = [[16,.02],[8,.03],[4,.1],[2,.62],[.6,1.45],[-.6,2.3],[-1.8,2.9],[-2.8,3.1],[-2.85,3.09],[-2.9,3.07]];
-const PA1 = [[16,.02],[8,.03],[4,.08],[2,.62],[.9,1.5],[.25,2.35],[-.15,3.05],[0,3.6],[1.3,3.6],[2.3,2.55]];
-const PA2 = [[16,.02],[8,.16],[4,.55],[2,1.0],[.6,1.3],[-.6,1.45],[-1.8,1.4],[-2.8,1.25],[-2.85,1.24],[-2.9,1.22]];
+const PA1 = [[16,.02],[8,.03],[4,.08],[2,.62],[.9,1.5],[.25,2.35],[-.15,3.05],[0,3.45],[.8,3.4],[1.5,2.6]];
+const PA2 = [[16,.02],[8,.25],[4,.8],[2,1.5],[.6,1.95],[-.6,2.1],[-1.8,2.0],[-2.8,1.8],[-2.85,1.78],[-2.9,1.75]];
 const PB0 = [[-2.8,3.1],[-5.5,2.35],[-9,1.05],[-14,.28],[-24,.02]];
 const PB1 = [[0,3.6],[-3,3.0],[-7,1.35],[-12,.32],[-24,.02]];
-const PB2 = [[-2.8,1.25],[-5.5,.95],[-9,.5],[-14,.15],[-24,.02]];
-const HS = 1.35; for (const P of [PA0, PA1, PA2, PB0, PB1, PB2]) for (const q of P) q[1] *= HS; // wave height ~4 m
-const curlAt = x => x < 0 ? .55 * SS(x, -40, 0) : x < 6 ? .55 + .45 * x / 6 : 1 + SS(x, 8, 15); // 0 open shoulder → .55 feathering in the pocket → 1 pitching lip → 2 broken
+const PB2 = [[-2.8,1.8],[-5.5,1.2],[-9,.6],[-14,.15],[-24,.02]];
+// Sized from Kelly Slater footage at Snapper Rocks: a ~2 m face, about a head above a standing surfer
+const HS = .7, ZS = .62; for (const P of [PA0, PA1, PA2, PB0, PB1, PB2]) for (const q of P) { q[1] *= HS; q[0] *= ZS; }
+const curlAt = x => x < -4 ? .6 * SS(x, -40, -4) : x < 0 ? .6 + .4 * (x + 4) / 4 : 1 + SS(x, 0, 3.5); // open shoulder → feathering in the pocket → lip pitching a couple of metres behind the surfer → whitewater pile
 const blendP = (P0, P1, P2, c) => {
   const [A, B, t] = c <= 1 ? [P0, P1, c] : [P1, P2, c - 1];
   return new THREE.SplineCurve(A.map((p, i) => new THREE.Vector2(p[0] + (B[i][0] - p[0]) * t, p[1] + (B[i][1] - p[1]) * t)));
@@ -342,7 +352,7 @@ function strip(P0, P1, P2, NR, isA) {
     for (let j = 0; j < NR; j++) {
       const t = j / (NR - 1), pt = curve.getPoint(t);
       let y = pt.y * taper;
-      if (c > 1) y += (c - 1) * .18 * (Math.sin(x * 1.7 + pt.x * 2.3) * .6 + Math.sin(x * 4.1 - pt.x * 3.7) * .4) * SS(t, .05, .3);
+      if (c > 1) y += (c - 1) * (.32 * (Math.sin(x * 1.7 + pt.x * 2.3) * .5 + Math.sin(x * 4.1 - pt.x * 3.7) * .3 + Math.sin(x * 9.3 + pt.x * 7.1) * .2) + .25) * SS(t, .05, .3); // billowing foam pile
       const z = pt.x;
       if (prev) arc += Math.hypot(z - prev[0], y - prev[1]);
       prev = [z, y];
@@ -390,7 +400,30 @@ const SP = 1400, spPos = new Float32Array(SP * 3), spSeed = Float32Array.from({l
 const spray = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(spPos, 3)),
   new THREE.PointsMaterial({color: 0xffffff, size: .06, map: dot(), transparent: true, opacity: .7, depthWrite: false}));
 world.add(spray);
-const tipsNear = tips.filter(t => t.x > -16 && t.x < 30 && t.c > .55);
+const tipsNear = tips.filter(t => t.x > -8 && t.x < 30 && t.c > .7);
+// Spray thrown off the tail in hard turns (the fans in the footage)
+const FN = 900, fPos = new Float32Array(FN * 3), fVel = new Float32Array(FN * 3), fLife = new Float32Array(FN);
+const fan = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(fPos, 3)),
+  new THREE.PointsMaterial({color: 0xffffff, size: .09, map: dot(), transparent: true, opacity: .85, depthWrite: false}));
+fan.frustumCulled = false; scene.add(fan);
+let fNext = 0;
+function emitFan(at, out, n) {
+  for (let k = 0; k < n; k++) {
+    const i = fNext; fNext = (fNext + 1) % FN;
+    fPos[i*3] = at.x; fPos[i*3+1] = at.y; fPos[i*3+2] = at.z;
+    const sp = 3 + Math.random() * 4;
+    fVel[i*3] = out.x * sp + (Math.random() - .5) * 2; fVel[i*3+1] = 2.5 + Math.random() * 4; fVel[i*3+2] = out.z * sp + (Math.random() - .5) * 2;
+    fLife[i] = 1.2;
+  }
+}
+function updFan(dts) {
+  for (let i = 0; i < FN; i++) {
+    if (fLife[i] <= 0) { fPos[i*3+1] = -50; continue; }
+    fLife[i] -= dts; fVel[i*3+1] -= 9.8 * dts;
+    fPos[i*3] += fVel[i*3] * dts; fPos[i*3+1] += fVel[i*3+1] * dts; fPos[i*3+2] += fVel[i*3+2] * dts;
+  }
+  fan.geometry.attributes.position.needsUpdate = true;
+}
 function updSpray(t) {
   for (let i = 0; i < SP; i++) {
     const s0 = spSeed[i*3], s1 = spSeed[i*3+1], s2 = spSeed[i*3+2];
@@ -681,7 +714,15 @@ function frame(now) {
   rail += (railT - rail) * Math.min(1, dt * 8);
   board.quaternion.copy(qRider).invert().multiply(qBoard).multiply(new THREE.Quaternion().setFromAxisAngle(V(1,0,0), rail));
   meG.rotation.set(rail * .7, 0, 0); ghostG.rotation.set(rail * .7, 0, 0);
-  const heading = Math.atan2(dir * nose.z, -dir * nose.x);
+  const heading = Math.atan2(dir * nose.z, -dir * nose.x); window.__turn = turn;
+  // Hard turns high on the face throw a fan of spray off the tail
+  const sdt = paused ? 0 : dt * speed;
+  if (sdt > 0 && Math.abs(turn) > 1.4 && pa.h > .4) {
+    const tail = rig.position.clone().addScaledVector(nose, -.8);
+    const out = nose.clone().multiplyScalar(-1).add(n).setY(0).normalize();
+    emitFan(tail, out, Math.round(Math.min(40, Math.abs(turn) * 6) * sdt / .016));
+  }
+  updFan(sdt);
 
   world.scale.x = goofy ? -1 : 1;
   waterMat.uniforms.uFlow.value = flow;
@@ -689,9 +730,11 @@ function frame(now) {
   // Chase cam (Kelly Slater's Pro Surfer style): low behind the tail, a little to the shore side, swinging with the board
   // Chase cam: circles the rider, behind the tail and swinging part way with the turns, always on the open-face side, always facing the rider
   let off = V(dir, 0, .45).normalize().applyAxisAngle(UP, heading * .45);
-  if (off.z < .35) { off.z = .35; off.normalize(); }
-  const cp = view === 'line' ? rig.position.clone().addScaledVector(off, 5.2).setY(rig.position.y * .5 + 1.4) : rig.position.clone().add(V(0, 2.2, 5.2));
-  const lookT = view === 'line' ? off.clone().multiplyScalar(-3).add(V(0, 1.0, 0)) : V(0, 1.4, -2);
+  if (off.z < .6) { off.z = .6; off.normalize(); }
+  const cp = view === 'line' ? rig.position.clone().addScaledVector(off, 4.6).setY(rig.position.y * .45 + 1.25)
+    : view === 'beach' ? V(rig.position.x + dir * 1.5, 1.3, rig.position.z + 11) // filmed from the beach, like the footage
+    : rig.position.clone().add(V(0, 2.2, 5.2));
+  const lookT = view === 'line' ? off.clone().multiplyScalar(-3).add(V(0, 1.0, 0)) : view === 'beach' ? V(dir * .8, .9, 0) : V(0, 1.4, -2);
   cam.position.lerp(cp, Math.min(1, dt * 2.2));
   camLook.lerp(rig.position.clone().add(lookT), Math.min(1, dt * 3));
   cam.lookAt(camLook);
@@ -705,13 +748,14 @@ $('go').onclick = startCamera;
 restart();
 $('demo').onclick = () => { mode = 'demo'; $('start').style.display = 'none'; me.show(true); restart(); };
 $('stance').onclick = e => { goofy = !goofy; e.target.textContent = goofy ? 'Goofy foot' : 'Regular foot'; e.target.setAttribute('aria-pressed', goofy); };
-$('view').onclick = e => { view = view === 'line' ? 'back' : 'line'; e.target.textContent = 'View: ' + (view === 'line' ? 'chase cam' : 'behind you'); };
+const VIEWS = {line: 'chase cam', beach: 'from the beach', back: 'behind you'};
+$('view').onclick = e => { const ks = Object.keys(VIEWS); view = ks[(ks.indexOf(view) + 1) % ks.length]; e.target.textContent = 'View: ' + VIEWS[view]; };
 $('speed').oninput = e => { speed = +e.target.value; $('speedv').textContent = speed.toFixed(2) + '×'; };
 $('wait').onclick = e => { wait = !wait; e.target.setAttribute('aria-pressed', wait); };
 $('restart').onclick = restart;
 $('newwave').onclick = () => { seed = Math.floor(Math.random() * 1e6); ride = makeRide(seed); restart(); toast('New wave'); };
 addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Go'); } });
-window.__surf = {get state() { return {T, key: holding && holding.key, nextKey, match, results: results.length, mode, rail}; }, ride: () => ride, setT: t => { T = t; holding = null; nextKey = keyList().findIndex(k => k.t > t); if (nextKey < 0) nextKey = keyList().length; }, pause: v => paused = v};
+window.__surf = {setView: v => view = v, get state() { return {turn: window.__turn, T, key: holding && holding.key, nextKey, match, results: results.length, mode, rail}; }, ride: () => ride, setT: t => { T = t; holding = null; nextKey = keyList().findIndex(k => k.t > t); if (nextKey < 0) nextKey = keyList().length; }, pause: v => paused = v};
 }
 </script>
 </body>
