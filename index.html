@@ -14,6 +14,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#cfe9ef;color:#fff;fon
 .hud{position:fixed;left:16px;top:16px;width:min(420px,calc(100vw - 32px));background:var(--panel);border-radius:14px;padding:14px 16px;backdrop-filter:blur(6px)}
 .next{font-size:13px;opacity:.75}
 .move{font-size:30px;font-weight:800;line-height:1.05}
+.where{margin-top:4px;font-size:14px;color:#9ff0ff}
 .cue{margin-top:6px;font-size:16px}
 .mrow{display:flex;align-items:center;gap:12px;margin-top:12px}
 .meter{flex:1;height:14px;border-radius:7px;background:rgba(255,255,255,.18);overflow:hidden}
@@ -51,6 +52,7 @@ input[type=range]{width:110px;accent-color:var(--acc)}
 <div class="hud">
   <div class="next" id="phase">Next move</div>
   <div class="move" id="move">Stance</div>
+  <div class="where" id="where"></div>
   <div class="cue" id="cue">Feet wide, knees soft, chest facing the wave.</div>
   <div class="mrow"><div class="meter"><i id="bar"></i></div><div class="pct" id="pct">–</div></div>
   <div class="parts" id="parts"></div>
@@ -64,7 +66,8 @@ input[type=range]{width:110px;accent-color:var(--acc)}
   <button class="alt" id="view">View: chase cam</button>
   <label>Slow-mo <input id="speed" type="range" min="0.1" max="0.6" step="0.05" value="0.25"><span id="speedv">0.25×</span></label>
   <button id="wait" aria-pressed="true">Wait for me</button>
-  <button class="alt" id="restart">Restart wave</button>
+  <button class="alt" id="restart">Same wave</button>
+  <button class="alt" id="newwave">New wave</button>
 </div>
 
 <div id="cam"><video id="video" playsinline muted></video><canvas id="ov"></canvas></div>
@@ -73,11 +76,11 @@ input[type=range]{width:110px;accent-color:var(--acc)}
 <div class="start" id="start">
   <div class="card">
     <h1>Surf t'ai chi</h1>
-    <div>Slow-motion surfing drills. Match the glowing ghost with your own body, head included. The demo shows an expert matching it perfectly.</div>
+    <div>The game surfs the wave: bottom turns, top turns, re-entries, pumps and cutbacks, each in the right part of the wave. You copy the surfer's body in slow motion, head included.</div>
     <ol>
       <li>Put your laptop or webcam about 2.5–3 m away so your whole body is in view, feet included.</li>
       <li>Face the screen like you are facing the wave. Feet wide, side by side.</li>
-      <li>Move slowly and line your avatar up with the ghost. Any part that's off glows red. The ghost's gaze line shows where to look.</li>
+      <li>Move slowly and line your avatar up with the glowing ghost. Any part that's off glows red. The ghost's gaze line shows where to look. "Watch an expert" shows the line ridden perfectly.</li>
     </ol>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <button id="go">Start with camera</button>
@@ -171,27 +174,73 @@ const lerpK = (a, b, t) => {
 };
 const ease = t => t < .5 ? 2*t*t : 1 - (-2*t + 2)**2 / 2;
 
-// ---------- The drill ----------
-// look: head turn (+ = towards the direction of travel), pitch: + = eyes up
-// Regular foot, frontside: facing the wave (-Z), riding towards the left of the screen (-X).
-// twist: shoulders, - = lead shoulder swings into the turn up the face. look: head yaw on top of the shoulders, + = towards the lead shoulder.
-// pitch: + = eyes up. lean/cz: weight over toes (-) or heels (+); the board rolls onto that rail and the whole body tips with it.
-const DEF = {hipH:.78, w:.64, lean:-.15, side:0, twist:-.1, hipTwist:0, look:1.0, pitch:-.05, cx:0, cz:0,
-  la:[[-.75,-.45,-.45],[-.8,-.3,-.5]], ra:[[.5,-.8,-.3],[.3,-.8,-.5]]};
-const MOVES = [
-  {name:'Stance', cue:'Feet wide, knees soft, chest to the wave. Head turned over your lead shoulder, eyes down the line.', k:{}},
-  {name:'Compress', cue:'Drop low. Knees and ankles fold, hips sink, chest over your toes. Eyes find the bottom of the wave.',
-    k:{hipH:.6, lean:-.38, cz:-.06, twist:-.2, hipTwist:-.05, look:1.0, pitch:-.25, la:[[-.55,-.7,-.45],[-.5,-.75,-.4]], ra:[[.25,-.75,-.6],[.05,-.7,-.7]]}},
-  {name:'Bottom turn', cue:'Head first: look up at the lip. Then shoulders turn, then hips. Stay low and lean into the wave on your toes.',
-    k:{hipH:.56, lean:-.55, cz:-.12, twist:-.65, hipTwist:-.3, look:1.05, pitch:.65, la:[[-.35,-.75,-.55],[-.2,-.85,-.45]], ra:[[-.05,-.35,-.93],[-.35,-.05,-.93]]}},
-  {name:'Extend', cue:'Drive up the face. Legs straighten, arms lift, eyes stay on the lip.',
-    k:{hipH:.9, lean:-.18, cz:-.03, twist:-.55, hipTwist:-.35, look:.95, pitch:.45, la:[[-.85,.15,-.4],[-.8,.35,-.3]], ra:[[.25,.05,-.95],[.05,.25,-.95]]}},
-  {name:'Top turn', cue:'Head whips round to look back down the face. Shoulders unwind hard, hips follow, weight onto your heels.',
-    k:{hipH:.68, lean:.32, cz:.08, side:.06, twist:.95, hipTwist:.45, look:.55, pitch:-.45, la:[[-.6,-.5,.5],[-.5,-.4,.75]], ra:[[.75,-.3,.55],[.6,-.2,.75]]}},
-  {name:'Reset', cue:'Fold back down, square up and look down the line again.',
-    k:{hipH:.66, lean:-.25, cz:-.04, twist:-.15, hipTwist:-.05, look:1.0, pitch:-.15, la:[[-.6,-.6,-.45],[-.6,-.6,-.45]], ra:[[.35,-.8,-.45],[.15,-.75,-.6]]}}];
-const K = MOVES.map(m => ({...DEF, ...m.k}));
-const N = K.length;
+// ---------- How a good surfer rides the wave ----------
+// Poses are relative to the board (regular foot, frontside: facing the wave, riding to -X).
+// twist: shoulders vs feet (- = lead shoulder towards the wave, + = chest swings round towards the nose/beach).
+// look: head on top of the shoulders (+ = over the lead shoulder). pitch: + = eyes up. lean/cz: weight on toes (-) or heels (+).
+const POSE = {
+  trim:     {hipH:.8, w:.64, lean:-.12, side:0, cz:0, cx:0, twist:-.1, hipTwist:0, look:1.0, pitch:-.05,
+             la:[[-.75,-.45,-.45],[-.8,-.3,-.5]], ra:[[.5,-.8,-.3],[.3,-.8,-.5]]},
+  drop:     {hipH:.66, lean:-.25, cz:-.04, twist:-.15, hipTwist:-.05, look:1.0, pitch:-.3, la:[[-.65,-.6,-.45],[-.6,-.6,-.5]], ra:[[.35,-.8,-.45],[.15,-.75,-.6]]},
+  bottom:   {hipH:.55, lean:-.32, cz:-.08, twist:-.6, hipTwist:-.25, look:1.05, pitch:.6, la:[[-.35,-.55,-.75],[-.25,-.45,-.85]], ra:[[.35,-.85,-.35],[.25,-.9,-.3]]},
+  project:  {hipH:.88, lean:-.12, cz:-.02, twist:-.45, hipTwist:-.3, look:.9, pitch:.45, la:[[-.7,.05,-.7],[-.6,.25,-.75]], ra:[[.4,-.45,-.8],[.2,-.3,-.93]]},
+  top:      {hipH:.7, lean:.22, cz:.06, side:.04, twist:.95, hipTwist:.4, look:.6, pitch:-.4, la:[[.3,-.5,-.8],[.55,-.4,-.7]], ra:[[-.25,-.3,-.92],[-.6,-.25,-.75]]},
+  exit:     {hipH:.82, lean:-.08, twist:.35, hipTwist:.15, look:.85, pitch:-.25, la:[[-.75,-.35,-.4],[-.75,-.2,-.5]], ra:[[.45,-.6,-.45],[.25,-.55,-.6]]},
+  snap:     {hipH:.64, lean:.3, cz:.08, side:.05, twist:1.15, hipTwist:.5, look:.6, pitch:-.5, la:[[.25,-.6,-.75],[.5,-.55,-.65]], ra:[[-.4,-.15,-.9],[-.75,0,-.65]]},
+  pumpUp:   {hipH:.66, lean:-.15, twist:-.15, hipTwist:-.05, look:1.0, pitch:0, la:[[-.65,-.3,-.6],[-.7,-.1,-.6]], ra:[[.4,-.6,-.6],[.2,-.5,-.75]]},
+  pumpDown: {hipH:.87, lean:-.22, twist:-.05, look:1.0, pitch:-.15, la:[[-.7,-.65,-.3],[-.75,-.55,-.35]], ra:[[.45,-.85,-.2],[.3,-.85,-.35]]},
+  cutback:  {hipH:.64, lean:.25, cz:.06, twist:1.1, hipTwist:.5, look:.65, pitch:-.2, la:[[-.45,-.8,.35],[-.35,-.9,.25]], ra:[[.6,-.2,.7],[.5,-.1,.8]]},
+  cutArc:   {hipH:.68, lean:.2, cz:.05, twist:.9, hipTwist:.6, look:.7, pitch:-.1, la:[[-.4,-.8,.4],[-.3,-.9,.3]], ra:[[.55,-.3,.7],[.45,-.2,.8]]},
+  rebound:  {hipH:.58, lean:-.2, cz:-.04, twist:-.35, hipTwist:.1, look:.9, pitch:.1, la:[[-.6,-.4,-.65],[-.5,-.3,-.75]], ra:[[.3,-.7,-.6],[.1,-.6,-.75]]},
+};
+for (const n in POSE) POSE[n] = {...POSE.trim, ...POSE[n]};
+// Key moments you are scored on: where on the wave they happen, and what the body does
+const KEYS = {
+  'Bottom turn': {where:'Bottom of the wave, where it flattens out.',
+    cue:'Lowest point of the ride, knees past 90°. Head turns first, over your lead shoulder up to the lip. Then shoulders. Front hand reaches to the wave. Weight on your toes.'},
+  'Top turn': {where:'Top third of the face.',
+    cue:'Stand taller on the way up. At the top, head turns first to look back down the wave, then shoulders and trailing arm swing round, hips follow. Weight onto your heels.'},
+  'Re-entry': {where:'At the lip, in the pocket right next to the curl.',
+    cue:'Drive straight up. At the lip the front shoulder leads, head and eyes follow it round, legs push through while you stay low.'},
+  'Pump': {where:'Middle to top of the face, running down the line.',
+    cue:'Push down as you go down the face: legs straighten, arms press down. Fold up as you climb. Eyes stay down the line.'},
+  'Cutback': {where:'Out on the flat shoulder, away from the curl.',
+    cue:'Weight onto your heels. Head and front shoulder turn right round to look back at the whitewater. Front hand reaches down to the water.'},
+  'Rebound': {where:'Where the cutback meets the whitewater.',
+    cue:'Knees bend to absorb the foam. Head and shoulders turn back down the line.'},
+};
+// Maneuvers as steps of [seconds, metres along the wave (+ = falling back towards the curl), height on the face 0..1, pose, key]
+const MAN = {
+  trim:    [[.6,-1.6,.6,'trim']],
+  bottom:  [[.35,-.2,.12,'drop'],[.3,-.2,.02,'bottom','Bottom turn'],[.35,-.2,.42,'project']],
+  top:     [[.35,0,.7,'project'],[.3,0,.76,'top','Top turn'],[.4,-1.0,.45,'exit']],
+  reentry: [[.3,.7,.76,'project'],[.25,.5,.8,'snap','Re-entry'],[.4,.2,.42,'exit']],
+  pump:    [[.45,-1.4,.75,'pumpUp'],[.45,-1.6,.4,'pumpDown','Pump']],
+  cutback: [[.4,-1.2,.35,'drop'],[.45,-.6,.72,'project'],[.45,2.8,.6,'cutback','Cutback'],[.5,4.4,.35,'cutArc'],[.35,1.5,.22,'rebound','Rebound'],[.4,-1.2,.3,'trim']],
+};
+const C = 6; // how fast the wave peels along the beach, m/s
+function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+// Build one ride: the surfer reads the wave and picks moves that fit where they are
+function makeRide(seed) {
+  const r = rng(seed), kf = [];
+  let t = 0, x = 0, h = .8;
+  kf.push({t, x, h, pose: 'trim'});
+  const add = name => { for (const [dt, dx, hh, pose, key] of MAN[name]) { t += dt; x += dx; h = hh; kf.push({t, x, h, pose, key}); } };
+  add('trim');
+  let keys = 0, run = false;
+  const count = () => kf.filter(k => k.key).length;
+  while (count() < 10) {
+    if (x < -11) { add('cutback'); run = false; continue; }          // out on the shoulder: cut back to the curl
+    if (x > 1.5 || run) { add('pump'); continue; }                   // too deep, or running down the line
+    add('bottom');
+    if (x > -4.5 && r() < .6) add('reentry'); else add('top');       // the lip is best hit in the pocket
+    if (x < -2 && r() < .4) run = true;                              // sometimes run out to the shoulder
+    else if (r() < .3) add('pump');
+  }
+  add('trim');
+  return kf;
+}
+let ride = makeRide(6), seed = 6;
 
 // ---------- Scene ----------
 const canvas = $('c');
@@ -275,14 +324,14 @@ const PB0 = [[-2.8,3.1],[-5.5,2.35],[-9,1.05],[-14,.28],[-24,.02]];
 const PB1 = [[0,3.6],[-3,3.0],[-7,1.35],[-12,.32],[-24,.02]];
 const PB2 = [[-2.8,1.25],[-5.5,.95],[-9,.5],[-14,.15],[-24,.02]];
 const HS = 1.35; for (const P of [PA0, PA1, PA2, PB0, PB1, PB2]) for (const q of P) q[1] *= HS; // wave height ~4 m
-const curlAt = x => SS(x, -34, 7) * .92 + SS(x, 7, 14) * 1.08; // 0 open → ~1 pitching lip → 2 broken
+const curlAt = x => x < 0 ? .55 * SS(x, -40, 0) : x < 6 ? .55 + .45 * x / 6 : 1 + SS(x, 8, 15); // 0 open shoulder → .55 feathering in the pocket → 1 pitching lip → 2 broken
 const blendP = (P0, P1, P2, c) => {
   const [A, B, t] = c <= 1 ? [P0, P1, c] : [P1, P2, c - 1];
   return new THREE.SplineCurve(A.map((p, i) => new THREE.Vector2(p[0] + (B[i][0] - p[0]) * t, p[1] + (B[i][1] - p[1]) * t)));
 };
 const XS = -90, XE = 45, NX = 270, NA = 90, NB = 30;
 const tips = [];
-let face = null; // samples of the face under the surfer (x = 0)
+const colsA = []; // wave cross-sections, one per step along the wave
 function strip(P0, P1, P2, NR, isA) {
   const pos = [], uv = [], foam = [], thin = [], idx = [];
   for (let i = 0; i <= NX; i++) {
@@ -310,7 +359,7 @@ function strip(P0, P1, P2, NR, isA) {
     }
     if (isA) {
       tips.push({x, c, z: col[NR - 1][0], y: col[NR - 1][1]});
-      if (!face && x >= 0) face = col.slice(0, Math.round(NR * .7));
+      colsA.push(col);
     }
   }
   for (let i = 0; i < NX; i++) for (let j = 0; j < NR - 1; j++) {
@@ -327,13 +376,13 @@ function strip(P0, P1, P2, NR, isA) {
 }
 strip(PA0, PA1, PA2, NA, true);
 strip(PB0, PB1, PB2, NB, false);
-// Height and slope of the face under the surfer, at depth z
-function faceAt(z) {
-  for (let j = 1; j < face.length; j++) {
-    const [z0, y0] = face[j - 1], [z1, y1] = face[j];
-    if (z <= z0 && z >= z1) { const t = (z0 - z) / (z0 - z1); return {y: y0 + (y1 - y0) * t, slope: (y1 - y0) / (z1 - z0)}; }
-  }
-  return {y: face[face.length - 1][1], slope: 0};
+// A point on the face: x along the wave (+ = towards the curl), h = 0 bottom of the face .. 1 just under the lip
+function surfPt(x, h) {
+  const fi = CL((x - XS) / (XE - XS) * NX, 0, NX - 1e-3), i = Math.floor(fi), a = fi - i;
+  const fj = (.24 + CL(h, 0, 1) * .44) * (NA - 1), j = Math.floor(fj), b = fj - j;
+  const q = c => [c[j][0] + (c[j+1][0] - c[j][0]) * b, c[j][1] + (c[j+1][1] - c[j][1]) * b];
+  const A = q(colsA[i]), B = q(colsA[i + 1]);
+  return V(x, A[1] + (B[1] - A[1]) * a, A[0] + (B[0] - A[0]) * a);
 }
 // Spray off the lip and mist over the whitewater
 function dot() { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'); const g = x.createRadialGradient(16,16,0,16,16,16); g.addColorStop(0,'rgba(255,255,255,1)'); g.addColorStop(1,'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0,0,32,32); return new THREE.CanvasTexture(c); }
@@ -507,13 +556,16 @@ function track(now) {
 
 // ---------- Game state ----------
 let goofy = false, speed = .25, wait = true, view = 'line';
-let seg = 0, u = 0, phase = 'move', holdT = 0, okT = 0, best = 0, results = [], wave = 1, waves = [], match = 0;
+let T = 0, holding = null, nextKey = 0, holdT = 0, okT = 0, best = 0, results = [], wave = 1, waves = [], match = 0;
 const partM = Object.fromEntries(PARTS.map(P => [P, 0]));
-let paused = false, boardZ = 2.2, rail = 0, gRail = 0, heading = 0;
-const steps = $('steps'); steps.innerHTML = MOVES.map(() => '<span></span>').join('');
+let paused = false;
+const steps = $('steps');
 $('parts').innerHTML = PARTS.map(P => `<div>${P}<b><i id="p${P}"></i></b></div>`).join('');
-
-function restart() { seg = 0; u = 0; phase = 'move'; results = []; holdT = 0; okT = 0; best = 0; drawSteps(); }
+const keyList = () => ride.filter(k => k.key);
+function restart() {
+  T = 0; holding = null; results = []; holdT = 0; okT = 0; best = 0; nextKey = 0;
+  steps.innerHTML = keyList().map(k => `<span title="${k.key}"></span>`).join(''); drawSteps();
+}
 function drawSteps() {
   [...steps.children].forEach((s, i) => { s.className = i < results.length ? (results[i] >= .7 ? 'done' : 'miss') : i === results.length ? 'on' : ''; });
 }
@@ -521,51 +573,59 @@ let toastT;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, 1400); }
 const grade = s => s >= .85 ? 'Clean' : s >= .7 ? 'Good' : 'Keep working';
 
-// Smooth path through the key poses (Catmull-Rom), with the kinetic chain: head leads, shoulders and arms next, hips and legs last
+// Smooth path through the keyframes (Catmull-Rom on time)
 function cr(a, b, c, d, t) {
   const f = (p0, p1, p2, p3) => Array.isArray(p1) ? p1.map((_, i) => f(p0[i], p1[i], p2[i], p3[i]))
     : .5 * (2*p1 + (p2 - p0)*t + (2*p0 - 5*p1 + 4*p2 - p3)*t*t + (3*p1 - p0 - 3*p2 + p3)*t*t*t);
   const o = {}; for (const key in b) o[key] = f(a[key], b[key], c[key], d[key]); return o;
 }
-function sampleK(T) { const i = Math.floor(T), g = j => K[((j % N) + N) % N]; return cr(g(i-1), g(i), g(i+1), g(i+2), T - i); }
+function at(t, get) {
+  const n = ride.length, tt = CL(t, 0, ride[n - 1].t - 1e-4);
+  let i = 0; while (i < n - 2 && ride[i + 1].t <= tt) i++;
+  const g = j => get(ride[CL(j, 0, n - 1)]);
+  return cr(g(i - 1), g(i), g(i + 1), g(i + 2), (tt - ride[i].t) / (ride[i + 1].t - ride[i].t));
+}
+const pathAt = t => at(t, k => ({x: k.x, h: k.h}));
+// Kinetic chain: the head is ahead in time, shoulders and arms next, hips and legs last
 function ghostK() {
-  const T = phase === 'move' ? seg + u : seg;
-  const k = sampleK(T), kh = sampleK(T + .3), ka = sampleK(T + .15);
+  const k = at(T, kk => POSE[kk.pose]), ka = at(T + .1, kk => POSE[kk.pose]), kh = at(T + .2, kk => POSE[kk.pose]);
   k.look = kh.look; k.pitch = kh.pitch; k.twist = ka.twist; k.la = ka.la; k.ra = ka.ra;
   return k;
 }
 const pose = k => goofy ? mirror(build(k)) : build(k);
 
 function step(dt) {
-  const target = phase === 'move' ? (seg + 1) % N : seg;
-  const tracking = mode !== 'idle';
-  if (phase === 'move') {
-    const follow = wait && tracking ? Math.min(1, Math.max(.3, .3 + match)) : 1;
-    u += dt * speed * follow / 1.3;
-    if (u >= 1) { u = 0; seg = (seg + 1) % N; phase = 'hold'; holdT = 0; okT = 0; best = 0; }
+  const tracking = mode !== 'idle', keys = keyList(), nk = keys[nextKey];
+  if (!holding) {
+    const follow = wait && mode === 'cam' ? Math.min(1, Math.max(.3, .3 + match)) : 1;
+    let nt = T + dt * speed * follow;
+    if (nk && nt >= nk.t) { nt = nk.t; holding = nk; holdT = 0; okT = 0; best = 0; }
+    T = nt;
   } else {
     holdT += dt; best = Math.max(best, match);
     okT = match >= .7 ? okT + dt : 0;
-    const done = !tracking ? holdT > 1.5 : mode === 'demo' ? holdT > .15 : wait ? okT > .5 || holdT > 12 : holdT > 1.2;
+    const done = mode === 'cam' ? (wait ? okT > .5 || holdT > 12 : holdT > .4) : holdT > (tracking ? .15 : .6);
     if (done) {
-      if (tracking) {
-        results.push(best);
+      results.push(tracking ? best : 1);
+      if (mode === 'cam') {
         const weak = PARTS.reduce((a, b) => partM[a] < partM[b] ? a : b);
-        toast(MOVES[seg].name + ' · ' + grade(best) + (best < .85 && partM[weak] < .7 ? ' · check ' + weak.toLowerCase() : ''));
-      } else results.push(1);
-      if (results.length >= N) {
-        const avg = results.reduce((a, b) => a + b, 0) / N; waves.push(avg);
-        if (tracking) setTimeout(() => toast('Wave ' + wave + ' · ' + Math.round(avg * 100) + '%'), 1500);
-        wave++; results = [];
+        toast(holding.key + ' · ' + grade(best) + (best < .85 && partM[weak] < .7 ? ' · check ' + weak.toLowerCase() : ''));
       }
-      drawSteps(); phase = 'move'; u = 0;
+      holding = null; nextKey++; drawSteps();
     }
   }
-  $('phase').textContent = phase === 'hold' ? (wait && tracking ? 'Hold it, match the ghost' : 'Hold') : 'Next move';
-  $('move').textContent = MOVES[target].name;
-  $('cue').textContent = MOVES[target].cue;
+  if (T >= ride[ride.length - 1].t - .01) { // end of the ride: score it and paddle into the next wave
+    const avg = results.length ? results.reduce((a, b) => a + b, 0) / results.length : 0;
+    if (mode === 'cam') { waves.push(avg); toast('Wave ' + wave + ' · ' + Math.round(avg * 100) + '%'); }
+    wave++; seed = (seed * 9301 + 49297) % 233280; ride = makeRide(seed); restart();
+  }
+  const k = holding || keys[nextKey] || keys[keys.length - 1];
+  $('phase').textContent = holding ? (wait && mode === 'cam' ? 'Hold it, match the surfer' : 'Now') : 'Next';
+  $('move').textContent = k.key;
+  $('cue').textContent = KEYS[k.key].cue;
+  $('where').textContent = KEYS[k.key].where;
   const bestW = waves.length ? Math.round(Math.max(...waves) * 100) + '%' : '–';
-  $('stats').textContent = 'Wave ' + wave + ' · move ' + (results.length + 1) + ' of ' + N + ' · best wave ' + bestW;
+  $('stats').textContent = 'Wave ' + wave + ' · move ' + Math.min(results.length + 1, keys.length) + ' of ' + keys.length + ' · best wave ' + bestW;
 }
 
 // Demo: an expert who matches the ghost exactly, to check the model of good surfing itself
@@ -577,7 +637,7 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-let last = performance.now(), flow = 0, simT = 0; const camLook = V(-5, 1.5, 0);
+let last = performance.now(), flow = 0, simT = 0, rail = 0; const camLook = V(-5, 1.5, 0);
 function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   const tsec = now / 1000;
@@ -599,39 +659,39 @@ function frame(now) {
   $('bar').style.background = match >= .7 ? 'var(--good)' : 'var(--acc)';
   for (const P of PARTS) { const e = $('p' + P); e.style.width = (up ? partM[P] * 100 : 0) + '%'; e.style.background = partM[P] >= .7 ? 'var(--good)' : 'var(--acc)'; }
 
-  // The body steers the board (yours, or the ghost's when nobody is tracked)
-  const drv = up || gp;
-  const lean = drv.shM.z - drv.hipM.z;
-  const hipYaw = Math.atan2(-(drv.rHip.z - drv.lHip.z), drv.rHip.x - drv.lHip.x);
-  const shYaw = Math.atan2(-(drv.rSh.z - drv.lSh.z), drv.rSh.x - drv.lSh.x);
-  const dir = goofy ? -1 : 1; // the tail of the board points this way along X
-  // Turning shoulders and hips turns the board: into the face on a bottom turn, back down on a top turn
-  const hTarget = CL((shYaw * .7 + hipYaw * .5) * 1.3, -1.2, 1.2);
-  heading += (hTarget - heading) * Math.min(1, dt * 2.5);
-  // Weight over the toes or heels rolls the board onto that rail; the body tips with it (a carve)
-  const railOf = p => CL((p.shM.z - (p.lAn.z + p.rAn.z) / 2) * 1.7, -.55, .55);
-  rail += (railOf(drv) - rail) * Math.min(1, dt * 4);
-  gRail += (railOf(gp) - gRail) * Math.min(1, dt * 4);
-  const nose = V(-dir, 0, 0).applyAxisAngle(UP, heading);
-  boardZ = CL(boardZ + (nose.z * 1.8 + (2.3 - boardZ) * .2) * dt * speed * 3, 1.35, 3.2); // gravity pulls you back down
-  const f = faceAt(boardZ);
-  const tilt = Math.atan(-f.slope);
-  rig.position.set(0, f.y, boardZ);
-  rig.rotation.set(0, heading, 0);
-  // the board banks onto its rail against the face; the rider stays more upright
-  board.rotation.set(tilt * .8 + rail, 0, 0);
-  meG.rotation.set(tilt * .2 + rail * .75, 0, 0);
-  ghostG.rotation.set(tilt * .2 + gRail * .75, 0, 0);
+  // The surfer rides a set line: position on the wave, board direction and rail all come from the path
+  const dir = goofy ? -1 : 1;
+  const W = (x, h) => { const p = surfPt(x, h); p.x *= dir; return p; };
+  const pa = pathAt(T), e = .03;
+  const p0 = pathAt(T - e), p1 = pathAt(T + e), p2 = pathAt(T + 2 * e);
+  const pos = W(pa.x, pa.h);
+  const vel = (a, b) => W(b.x, b.h).sub(W(a.x, a.h)).divideScalar(2 * e).add(V(-C * dir, 0, 0));
+  const v0 = vel(p0, p1), v1 = vel(pa, p2);
+  const nose = v0.clone().normalize();
+  const n = (() => { const tg = surfPt(pa.x, pa.h + .02).sub(surfPt(pa.x, pa.h - .02)); return V(0, -tg.z, tg.y).normalize(); })();
+  // The board lies on the water; the rider stands out from it, a little more upright than the face
+  const basis = Y => { const f = nose.clone().addScaledVector(Y, -nose.dot(Y)).normalize(), X = f.multiplyScalar(-dir);
+    return new THREE.Quaternion().setFromRotationMatrix(M4.makeBasis(X, Y, X.clone().cross(Y))); };
+  const qBoard = basis(n), qRider = basis(UP.clone().multiplyScalar(.3).add(n.clone().multiplyScalar(.7)).normalize());
+  rig.position.copy(pos).addScaledVector(n, .03);
+  rig.quaternion.copy(qRider);
+  const h0 = V(v0.x, 0, v0.z).normalize(), h1 = V(v1.x, 0, v1.z).normalize();
+  const turn = h0.clone().cross(h1).y / e;   // turning rate, rad per second of real time
+  const railT = CL(turn * dir * .2, -.6, .6); // toe rail into the wave (-), heel rail (+)
+  rail += (railT - rail) * Math.min(1, dt * 8);
+  board.quaternion.copy(qRider).invert().multiply(qBoard).multiply(new THREE.Quaternion().setFromAxisAngle(V(1,0,0), rail));
+  meG.rotation.set(rail * .7, 0, 0); ghostG.rotation.set(rail * .7, 0, 0);
+  const heading = Math.atan2(dir * nose.z, -dir * nose.x);
 
   world.scale.x = goofy ? -1 : 1;
   waterMat.uniforms.uFlow.value = flow;
   updSpray(simT * 2 + flow * .3);
   // Chase cam (Kelly Slater's Pro Surfer style): low behind the tail, a little to the shore side, swinging with the board
-  const cn = V(-dir, 0, 0).applyAxisAngle(UP, heading * .45); // the camera follows part of the turn, never into the wave
-  const camT = view === 'line' ? cn.clone().multiplyScalar(-5.2).add(V(0, 2.1, 1.5)) : V(0, 2.2, 5.2);
-  const lookT = view === 'line' ? nose.clone().multiplyScalar(5).add(V(0, .9, -.4)) : V(0, 1.4, -2);
-  const cp = rig.position.clone().add(camT);
-  cp.z = Math.max(cp.z, rig.position.z + 1.2); cp.y = Math.max(cp.y, faceAt(cp.z).y + 1.3);
+  // Chase cam: circles the rider, behind the tail and swinging part way with the turns, always on the open-face side, always facing the rider
+  let off = V(dir, 0, .45).normalize().applyAxisAngle(UP, heading * .45);
+  if (off.z < .35) { off.z = .35; off.normalize(); }
+  const cp = view === 'line' ? rig.position.clone().addScaledVector(off, 5.2).setY(rig.position.y * .5 + 1.4) : rig.position.clone().add(V(0, 2.2, 5.2));
+  const lookT = view === 'line' ? off.clone().multiplyScalar(-3).add(V(0, 1.0, 0)) : V(0, 1.4, -2);
   cam.position.lerp(cp, Math.min(1, dt * 2.2));
   camLook.lerp(rig.position.clone().add(lookT), Math.min(1, dt * 3));
   cam.lookAt(camLook);
@@ -642,14 +702,16 @@ requestAnimationFrame(frame);
 
 // ---------- Controls ----------
 $('go').onclick = startCamera;
+restart();
 $('demo').onclick = () => { mode = 'demo'; $('start').style.display = 'none'; me.show(true); restart(); };
 $('stance').onclick = e => { goofy = !goofy; e.target.textContent = goofy ? 'Goofy foot' : 'Regular foot'; e.target.setAttribute('aria-pressed', goofy); };
 $('view').onclick = e => { view = view === 'line' ? 'back' : 'line'; e.target.textContent = 'View: ' + (view === 'line' ? 'chase cam' : 'behind you'); };
 $('speed').oninput = e => { speed = +e.target.value; $('speedv').textContent = speed.toFixed(2) + '×'; };
 $('wait').onclick = e => { wait = !wait; e.target.setAttribute('aria-pressed', wait); };
 $('restart').onclick = restart;
+$('newwave').onclick = () => { seed = Math.floor(Math.random() * 1e6); ride = makeRide(seed); restart(); toast('New wave'); };
 addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Go'); } });
-window.__surf = {get state() { return {seg, u, phase, match, results, mode, boardZ, heading}; }, jump: (sg, ph) => { seg = sg; phase = ph; u = 0; holdT = 0; }};
+window.__surf = {get state() { return {T, key: holding && holding.key, nextKey, match, results: results.length, mode, rail}; }, ride: () => ride, setT: t => { T = t; holding = null; nextKey = keyList().findIndex(k => k.t > t); if (nextKey < 0) nextKey = keyList().length; }, pause: v => paused = v};
 }
 </script>
 </body>

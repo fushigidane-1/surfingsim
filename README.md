@@ -5,8 +5,9 @@ Slow-motion "surfing t'ai chi". Stand in front of your webcam, watch your avatar
 **Play:** https://fushigidane-1.github.io/surfingsim/ (Chrome on a computer with a webcam, about 2.5–3 m back so your feet are in view)
 
 - Body tracking: MediaPipe Pose Landmarker in the browser. No install, and video stays on your machine.
-- Drill: stance → compress → bottom turn → extend → top turn → reset, scored on joint angles (head, torso, arms, legs).
-- Chase camera behind the board, in the style of Kelly Slater's Pro Surfer. Your shoulders and hips turn the board.
+- The game surfs the wave on a set line: bottom turns at the bottom, top turns in the top third, re-entries at the lip in the pocket, pumps down the line, cutbacks and rebounds on the shoulder. You copy the body; scored on joint angles (head, torso, arms, legs).
+- Board direction and rail come from the line itself. "New wave" builds a different sequence of moves from the same rules.
+- Chase camera behind the board, in the style of Kelly Slater's Pro Surfer.
 - "Watch an expert" runs without a camera: the avatar matches the ghost exactly, to check the model of good surfing.
 
-Versions: `index.html` is the latest. Older builds are kept as `v1.html`, `v2.html`, `v3.html`.
+Versions: `index.html` is the latest. Older builds are kept as `v1.html` … `v4.html`.
