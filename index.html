@@ -66,7 +66,7 @@ body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v11</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v12</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -319,9 +319,9 @@ function fromShape(s, look) {
 }
 // Key moments you are scored on: where on the wave they happen, and what the body does
 const KEYS = {
-  'Bottom turn': {where:'Bottom of the wave, where it flattens out.',
+  'Bottom turn': {where:'Bottom of the wave, just in front of where it's breaking.',
     cue:'Drop into a deep crouch, chest almost on your front knee, hands low. Then head turns over your lead shoulder up to the lip, arms open wide. Weight on your toes.'},
-  'Top turn': {where:'Top third of the face.',
+  'Top turn': {where:'Top of the open face, a couple of metres ahead of the breaking section.',
     cue:'Stand taller on the way up. At the top, head turns first to look back down the wave, then shoulders and trailing arm swing round, hips follow. Weight onto your heels.'},
   'Re-entry': {where:'At the lip, right beside the whitewater.',
     cue:'Drive straight up. At the lip: legs push out straight, lean back over your heels, chest swings round to face the beach, lead arm goes up high. Then land compressed in the foam.'},
@@ -335,34 +335,51 @@ const KEYS = {
     cue:'Knees bend to absorb the foam. Head and shoulders turn back down the line.'},
 };
 // Maneuvers as steps of [seconds, metres along the wave (+ = falling back towards the curl), height on the face 0..1, pose, key]
+// Each move: [seconds, metres along the wave (+ = back toward the breaking section), height up the face 0..1, pose, key]
+// The first step of a move is its run-in; makeRide stretches it so the key lands where Kelly does it (x = 0 is where the lip lands)
 const MAN = {
   trim:    [[.5,-1.4,.55,'trim']],
-  bottom:  [[.4,-.2,.1,'drop'],[.25,-.2,.02,'bottom','Bottom turn'],[.3,-.1,.45,'project']],
+  bottom:  [[.4,-.2,.1,'drop'],[.25,-.2,.02,'bottom','Bottom turn'],[.3,.2,.45,'project']],
   top:     [[.25,0,.72,'project'],[.25,0,.78,'top','Top turn'],[.4,-.8,.4,'exit']],
-  reentry: [[.25,.5,.8,'project'],[.2,.6,.86,'snap','Re-entry'],[.35,1.6,.4,'land'],[.3,.6,.25,'land']],
-  barrel:  [[.35,.2,.32,'drop'],[1.0,.25,.4,'drop','Barrel'],[.45,-1.6,.5,'exit']],
+  reentry: [[.25,.4,.8,'project'],[.2,.3,.86,'snap','Re-entry'],[.35,.9,.4,'land'],[.3,-.9,.25,'land']],
+  barrel:  [[.35,.5,.36,'drop'],[1.0,.2,.4,'drop','Barrel'],[.45,-1.8,.5,'exit']],
   pump:    [[.4,-1.2,.7,'pumpUp'],[.4,-1.4,.4,'pumpDown','Pump']],
   cutback: [[.4,-1.2,.35,'drop'],[.45,-.6,.72,'project'],[.45,2.8,.6,'cutback','Cutback'],[.5,4.4,.35,'cutArc'],[.35,1.5,.22,'rebound','Rebound'],[.4,-1.2,.3,'trim']],
 };
+// Where Kelly does each move, measured from the Snapper footage as metres ahead of the leading edge of the whitewater.
+// That edge is where the foam starts on a crumbling wave (x = 0), and where the lip starts to fall on a barrelling one (x = -2.6).
+const EDGE = {crumble: 0, barrel: -2.6};
+const SPOT = {
+  bottom:  (r, e) => e - .5 - r() * 1.3,  // at the base, right in front of the breaking section: whitewater within a board length or so behind him
+  reentry: (r, e) => e - .4 + r() * .5,   // the lip right where it's breaking; he lands back in with it
+  top:     (r, e) => e - 1.6 - r() * 1.6, // the open face a couple of metres ahead of the section
+  barrel:  r => -1.9 + r() * 1,           // inside the tube: under the falling lip, ahead of the foam ball
+};
 const C = 6; // how fast the wave peels along the beach, m/s
 function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-// Build one ride: the surfer reads the wave and picks moves that fit where they are
+// Build one ride: the surfer stays in the pocket and does each move where it belongs on the wave
 function makeRide(seed, kind = waveKind) {
   const r = rng(seed), kf = [];
-  let t = 0, x = -1, h = .7;
+  let t = 0, x = -1.5, h = .7;
   kf.push({t, x, h, pose: 'trim'});
-  const add = name => { for (const [dt, dx, hh, pose, key] of MAN[name]) { t += dt; x += dx; h = hh; kf.push({t, x, h, pose, key}); } };
+  const add = (name, to) => {
+    const segs = MAN[name].map(s => [...s]);
+    if (to !== undefined) { // stretch the run-in so the key move lands at x = to
+      const k = segs.findIndex(s => s[4]); let at = x; for (let i = 0; i <= k; i++) at += segs[i][1];
+      segs[0][1] += to - at; segs[0][0] = Math.max(segs[0][0], Math.abs(segs[0][1]) / 5); // no faster than 5 m/s relative to the curl
+    }
+    for (const [dt, dx, hh, pose, key] of segs) { t += dt; x += dx; h = hh; kf.push({t, x, h, pose, key}); }
+  };
   add('trim');
-  let keys = 0, run = false;
+  let run = 0; const e = EDGE[kind] ?? 0;
   const count = () => kf.filter(k => k.key).length;
   while (count() < 10) {
-    if (x < -9) { add('cutback'); run = false; continue; }           // out on the shoulder: cut back to the foam
-    if (x > 1 || run) { add('pump'); continue; }                     // caught by the foam, or running down the line
-    add('bottom');
-    if (kind === 'barrel' && x > -3.2 && x < -1.4 && r() < .4) { add('barrel'); continue; } // a barrelling wave: pull in under the lip
-    if (x > -5 && x < -1 && r() < (kind === 'barrel' ? .75 : .5)) add('reentry'); else add('top'); // near the foam: hit the lip and land back in it
-    if (x < -2 && r() < .25) run = true;                             // sometimes run out to the shoulder
-    else if (r() < .3) add('pump');
+    if (x < e - 7) { add('cutback'); run = 0; continue; }        // out on the shoulder: cut back to the foam
+    if (run > 0) { add('pump'); run--; continue; }             // racing a section down the line
+    add('bottom', SPOT.bottom(r, e));
+    if (kind === 'barrel' && r() < .35) { add('barrel', SPOT.barrel(r)); continue; } // pull in under the lip
+    if (r() < (kind === 'barrel' ? .7 : .55)) add('reentry', SPOT.reentry(r, e)); else add('top', SPOT.top(r, e));
+    if (r() < .25) run = 2 + Math.floor(r() * 2);              // the wave walls up ahead: run down the line
   }
   add('trim');
   return kf;
@@ -1063,11 +1080,15 @@ function frame(now) {
   // Chase cam: circles the rider, behind the tail and swinging part way with the turns, always on the open-face side, always facing the rider
   let off = V(dir, 0, .45).normalize().applyAxisAngle(UP, heading * .45);
   if (off.z < .6) { off.z = .6; off.normalize(); }
-  const cp = view === 'line' ? rig.position.clone().addScaledVector(off, 4.6).setY(rig.position.y * .45 + 1.25)
+  if (view === 'free' && !orbit.init) { const o = cam.position.clone().sub(rig.position); orbit.dist = CL(o.length(), 3, 9); orbit.yaw = Math.atan2(o.x, o.z); orbit.pitch = CL(Math.asin(CL(o.y / o.length(), -1, 1)), .12, 1.45); orbit.init = true; }
+  if (view !== 'free') orbit.init = false;
+  const orbitOff = V(Math.sin(orbit.yaw) * Math.cos(orbit.pitch), Math.sin(orbit.pitch), Math.cos(orbit.yaw) * Math.cos(orbit.pitch)).multiplyScalar(orbit.dist);
+  const cp = view === 'free' ? (() => { const c = rig.position.clone().add(V(0, 1, 0)).add(orbitOff); c.y = Math.max(c.y, .8); return c; })()
+    : view === 'line' ? rig.position.clone().addScaledVector(off, 4.6).setY(rig.position.y * .45 + 1.25)
     : view === 'beach' ? V(rig.position.x + dir * 3, 4.2, 58) // filmed from the rocks on a long lens, like the footage
     : rig.position.clone().add(V(0, 2.2, 5.2));
-  const lookT = view === 'line' ? off.clone().multiplyScalar(-3).add(V(0, 1.0, 0)) : view === 'beach' ? V(dir * (window.__look ?? 1.2), .9 - rig.position.y * .35, 0) : V(0, 1.4, -2);
-  let fov = view === 'beach' ? (window.__fov || 6.5) : 55; // long lens from the beach
+  const lookT = view === 'free' ? V(0, 1, 0) : view === 'line' ? off.clone().multiplyScalar(-3).add(V(0, 1.0, 0)) : view === 'beach' ? V(dir * (window.__look ?? 1.2), .9 - rig.position.y * .35, 0) : V(0, 1.4, -2);
+  let fov = view === 'beach' ? (window.__fov || 6.5) : view === 'free' ? 45 : 55; // long lens from the beach
   if (cam.aspect < 1) { // portrait: keep enough width to see the rider and the wave around them
     const hf = 2 * Math.atan(Math.tan(fov * Math.PI / 360) * 16 / 9) * (view === 'beach' ? .45 : .8);
     fov = Math.min(view === 'beach' ? 24 : 95, 2 * Math.atan(Math.tan(hf / 2) / cam.aspect) * 180 / Math.PI);
@@ -1075,8 +1096,8 @@ function frame(now) {
   if (Math.abs(cam.fov - fov) > .01) { const jump = Math.abs(cam.fov - fov) > 5; cam.fov = fov; cam.updateProjectionMatrix(); if (jump) cam.position.copy(cp); }
   waterMat.uniforms.uNear.value = view === 'beach' ? 90 : 40; waterMat.uniforms.uFar.value = view === 'beach' ? 320 : 140;
   scene.fog.near = view === 'beach' ? 90 : 40; scene.fog.far = view === 'beach' ? 320 : 140;
-  cam.position.lerp(cp, Math.min(1, dt * 2.2));
-  camLook.lerp(rig.position.clone().add(lookT), Math.min(1, dt * 3));
+  if (view === 'free') { cam.position.copy(cp); camLook.copy(rig.position).add(lookT); }
+  else { cam.position.lerp(cp, Math.min(1, dt * 2.2)); camLook.lerp(rig.position.clone().add(lookT), Math.min(1, dt * 3)); }
   cam.lookAt(camLook);
   renderer.render(scene, cam);
   requestAnimationFrame(frame);
@@ -1089,7 +1110,21 @@ restart();
 $('demo').onclick = () => { mode = 'demo'; $('start').style.display = 'none'; me.show(true); restart(); };
 $('stance').onclick = e => { goofy = !goofy; e.target.textContent = goofy ? 'Goofy foot' : 'Regular foot'; e.target.setAttribute('aria-pressed', goofy); };
 const WNAME = {barrel: 'Barrelling', crumble: 'Crumbly'};
-const VIEWS = {beach: 'from the beach', line: 'chase cam', back: 'behind you'};
+// Drag (mouse or one finger) to orbit the rider; wheel or pinch to zoom. Dragging from any view switches to the free camera.
+const orbit = {yaw: 0, pitch: .3, dist: 8, init: false}, ptrs = new Map(); let pinch0 = 0;
+const setViewLabel = () => { $('view').textContent = 'View: ' + VIEWS[view]; };
+canvas.style.touchAction = 'none';
+canvas.addEventListener('pointerdown', e => { ptrs.set(e.pointerId, [e.clientX, e.clientY]); canvas.setPointerCapture(e.pointerId); if (view !== 'free') { view = 'free'; setViewLabel(); } pinch0 = 0; });
+canvas.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  if (ptrs.size === 1) { orbit.yaw -= (e.clientX - p[0]) * .006; orbit.pitch = CL(orbit.pitch + (e.clientY - p[1]) * .005, .05, 1.45); }
+  ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) orbit.dist = CL(orbit.dist * pinch0 / d, 2.5, 60); pinch0 = d; }
+});
+const ptrUp = e => { ptrs.delete(e.pointerId); pinch0 = 0; };
+canvas.addEventListener('pointerup', ptrUp); canvas.addEventListener('pointercancel', ptrUp);
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (view !== 'free') { view = 'free'; setViewLabel(); } orbit.dist = CL(orbit.dist * Math.exp(e.deltaY * .001), 2.5, 60); }, {passive: false});
+const VIEWS = {beach: 'from the beach', line: 'chase cam', back: 'behind you', free: 'drag to rotate'};
 $('view').onclick = e => { const ks = Object.keys(VIEWS); view = ks[(ks.indexOf(view) + 1) % ks.length]; e.target.textContent = 'View: ' + VIEWS[view]; };
 $('speed').oninput = e => { speed = +e.target.value; $('speedv').textContent = speed.toFixed(2) + '×'; };
 $('wait').onclick = e => { wait = !wait; e.target.setAttribute('aria-pressed', wait); };
