@@ -68,6 +68,7 @@ input[type=range]{width:110px;accent-color:var(--acc)}
   <button id="wait" aria-pressed="true">Wait for me</button>
   <button class="alt" id="restart">Same wave</button>
   <button class="alt" id="newwave">New wave</button>
+  <button class="alt" id="wtype">Barrelling</button>
 </div>
 
 <div id="cam"><video id="video" playsinline muted></video><canvas id="ov"></canvas></div>
@@ -255,6 +256,8 @@ const KEYS = {
     cue:'Push down as you go down the face: legs straighten, arms press down. Fold up as you climb. Torso upright, arms wide, eyes down the line.'},
   'Cutback': {where:'Out on the flat shoulder, away from the curl.',
     cue:'Weight onto your heels. Head and front shoulder turn right round to look back at the whitewater. Front hand reaches down to the water.'},
+  'Barrel': {where:'Inside the tube, under the lip as it throws over you.',
+    cue:'Stay tucked in a tight crouch, chest low over your front knee, trailing hand near the face. Eyes on the exit, not the lip.'},
   'Rebound': {where:'Where the cutback meets the whitewater.',
     cue:'Knees bend to absorb the foam. Head and shoulders turn back down the line.'},
 };
@@ -264,13 +267,14 @@ const MAN = {
   bottom:  [[.4,-.2,.1,'drop'],[.25,-.2,.02,'bottom','Bottom turn'],[.3,-.1,.45,'project']],
   top:     [[.25,0,.72,'project'],[.25,0,.78,'top','Top turn'],[.4,-.8,.4,'exit']],
   reentry: [[.25,.5,.8,'project'],[.2,.6,.86,'snap','Re-entry'],[.35,1.6,.4,'land'],[.3,.6,.25,'land']],
+  barrel:  [[.35,.2,.32,'drop'],[1.0,.25,.4,'drop','Barrel'],[.45,-1.6,.5,'exit']],
   pump:    [[.4,-1.2,.7,'pumpUp'],[.4,-1.4,.4,'pumpDown','Pump']],
   cutback: [[.4,-1.2,.35,'drop'],[.45,-.6,.72,'project'],[.45,2.8,.6,'cutback','Cutback'],[.5,4.4,.35,'cutArc'],[.35,1.5,.22,'rebound','Rebound'],[.4,-1.2,.3,'trim']],
 };
 const C = 6; // how fast the wave peels along the beach, m/s
 function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 // Build one ride: the surfer reads the wave and picks moves that fit where they are
-function makeRide(seed) {
+function makeRide(seed, kind = waveKind) {
   const r = rng(seed), kf = [];
   let t = 0, x = -1, h = .7;
   kf.push({t, x, h, pose: 'trim'});
@@ -282,21 +286,22 @@ function makeRide(seed) {
     if (x < -9) { add('cutback'); run = false; continue; }           // out on the shoulder: cut back to the foam
     if (x > 1 || run) { add('pump'); continue; }                     // caught by the foam, or running down the line
     add('bottom');
-    if (x > -5 && x < -1 && r() < .75) add('reentry'); else add('top'); // near the foam: hit the lip and land back in it
+    if (kind === 'barrel' && x > -3.2 && x < -1.4 && r() < .4) { add('barrel'); continue; } // a barrelling wave: pull in under the lip
+    if (x > -5 && x < -1 && r() < (kind === 'barrel' ? .75 : .5)) add('reentry'); else add('top'); // near the foam: hit the lip and land back in it
     if (x < -2 && r() < .25) run = true;                             // sometimes run out to the shoulder
     else if (r() < .3) add('pump');
   }
   add('trim');
   return kf;
 }
-let ride = makeRide(43), seed = 43;
+let ride = makeRide(46, 'barrel'), seed = 46;
 
 // ---------- Scene ----------
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({canvas, antialias: true, preserveDrawingBuffer: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
-const HORIZON = new THREE.Color(0xc9d6dc); // overcast, as in the footage
+const HORIZON = new THREE.Color(0xc3c7d1); // overcast grey-lavender, as in the footage
 scene.fog = new THREE.Fog(HORIZON, 40, 140);
 const cam = new THREE.PerspectiveCamera(55, 1, .05, 400);
 const SUN = V(-.35, .42, -.84).normalize(); // low, behind the wave: lights the crest from behind
@@ -310,7 +315,7 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.Shader
   vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
   fragmentShader: `uniform vec3 uSun; varying vec3 vD;
     void main(){ float h = max(vD.y, 0.);
-      vec3 c = mix(vec3(.79,.84,.86), vec3(.5,.6,.7), pow(h, .6));
+      vec3 c = mix(vec3(.77,.78,.82), vec3(.58,.6,.68), pow(h, .6));
       c += vec3(1.,.95,.88) * pow(max(dot(vD, uSun), 0.), 8.) * .12;
       gl_FragColor = vec4(c, 1.); }`
 })));
@@ -318,10 +323,22 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.Shader
 // Water shader: fresnel sky reflection, backlit green where the wave is thin, scrolling foam and streaks
 const waterMat = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
-  uniforms: {uTime: {value: 0}, uFlow: {value: 0}, uSun: {value: SUN}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
+  uniforms: {uTime: {value: 0}, uAmp: {value: .3}, uFlow: {value: 0}, uSun: {value: SUN}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
   vertexShader: `attribute float foam; attribute float thin;
+    uniform float uTime, uAmp;
     varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying float vFoam; varying float vThin;
-    void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal);
+    // Gerstner swell: rolling waves heading for the beach, with a cross-chop
+    void gw(vec2 D, float A, float L, vec2 p, inout vec3 d, inout vec3 n) {
+      float k = 6.2832 / L, c = sqrt(9.8 / k), f = k * (dot(D, p) - c * uTime), a = A * uAmp, Q = .6;
+      d += vec3(Q*a*D.x*cos(f), a*sin(f), Q*a*D.y*cos(f));
+      n -= vec3(D.x*k*a*cos(f), Q*k*a*sin(f), D.y*k*a*cos(f));
+    }
+    void main(){ vec4 w = modelMatrix*vec4(position,1.);
+      vec3 d = vec3(0.), n = vec3(0., 1., 0.);
+      gw(normalize(vec2(.1, 1.)), .16, 22., w.xz, d, n); gw(normalize(vec2(-.35, 1.)), .09, 13., w.xz, d, n);
+      gw(normalize(vec2(.5, 1.)), .05, 8., w.xz, d, n); gw(normalize(vec2(.9, .4)), .03, 6., w.xz, d, n);
+      w.xyz += d;
+      vW = w.xyz; vN = normalize(normalize(mat3(modelMatrix)*normal) + vec3(n.x, 0., n.z));
       vUv = uv; vFoam = foam; vThin = thin; gl_Position = projectionMatrix*viewMatrix*w; }`,
   fragmentShader: `uniform float uTime, uFlow, uNear, uFar; uniform vec3 uSun, uFog;
     varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying float vFoam; varying float vThin;
@@ -338,19 +355,19 @@ const waterMat = new THREE.ShaderMaterial({
       if (dot(N, Vd) < 0.) N = -N;
       float fres = .02 + .98*pow(1. - max(dot(N, Vd), 0.), 5.);
       vec3 R = reflect(-Vd, N);
-      vec3 sky = mix(vec3(.78,.83,.86), vec3(.52,.6,.68), clamp(R.y, 0., 1.));
-      vec3 deep = vec3(.02,.13,.16), shallow = vec3(.06,.33,.35), glow = vec3(.22,.6,.52);
+      vec3 sky = mix(vec3(.74,.76,.8), vec3(.55,.58,.65), clamp(R.y, 0., 1.));
+      vec3 deep = vec3(.03,.2,.22), shallow = vec3(.08,.38,.39), glow = vec3(.2,.62,.56);
       vec3 col = mix(deep, shallow, smoothstep(.2, 2.2, vW.y));
       float back = .45 + .55*pow(max(dot(-Vd, uSun), 0.), 2.);
       col = mix(col, glow, clamp(vThin, 0., 1.)*back*.85);
       col = mix(col, sky, fres*.9);
       col += pow(max(dot(N, normalize(uSun + Vd)), 0.), 120.)*vec3(1.,.97,.92)*.35;
-      float streak = smoothstep(.62, .92, fbm(vec2(vUv.x*1.5, vUv.y*9. - uFlow*2.)))*(1. - vFoam);
-      col = mix(col, vec3(.85,.95,.97), streak*.22);
+      float streak = smoothstep(.6, .9, fbm(vec2(vUv.x*1.2 + vUv.y*1.8, vUv.y*7. - uFlow*2.)))*(1. - vFoam)*smoothstep(.15, 1.2, vW.y); // diagonal flow lines up the face
+      col = mix(col, vec3(.7,.86,.86), streak*.28);
       float fn = fbm(vUv*vec2(2.,3.) + vec2(uFlow*.15, -uFlow*.8));
       float f = smoothstep(.4, .65, vFoam + (fn - .5)*.8)*step(.02, vFoam);
-      if (vFoam > .02 && vFoam < .58 && vW.y < .3) f = smoothstep(.62, .8, fbm(vUv*vec2(1.5,6.) + vec2(uFlow*.05, 0.)) + vFoam*.3) * .8; // streaks of old foam in the trough
-      vec3 foamC = vec3(.95,.97,.98) * (.68 + .32 * max(dot(N, normalize(vec3(.3,.85,.45))), 0.)) * (.9 + .2 * fn);
+      if (vFoam > .02 && vFoam < .58 && vW.y < .3) { float l = abs(fbm(vUv*vec2(3.,7.) + vec2(uFlow*.04, 0.)) - .5); f = (1. - smoothstep(.02, .09, l)) * smoothstep(.0, .3, vFoam) * .85; } // lacy net of old foam in the trough
+      vec3 foamC = mix(vec3(.62,.68,.74), vec3(.96,.97,.99), .45 + .55 * max(dot(N, normalize(vec3(.2,.9,.4))), 0.)) * (.92 + .16 * fn);
       col = mix(col, foamC, f);
       float fd = smoothstep(uNear, uFar, length(cameraPosition - vW));
       gl_FragColor = vec4(mix(col, uFog, fd), 1.);
@@ -358,24 +375,41 @@ const waterMat = new THREE.ShaderMaterial({
 });
 
 const world = new THREE.Group(); scene.add(world);
+let oceanMesh;
 // Open ocean around the wave
 {
-  const g = new THREE.PlaneGeometry(500, 500, 1, 1); g.rotateX(-Math.PI/2);
+  const g = new THREE.PlaneGeometry(500, 500, 220, 220); g.rotateX(-Math.PI/2);
   const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i)*100, uv.getY(i)*100);
   g.setAttribute('foam', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
   g.setAttribute('thin', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
-  world.add(new THREE.Mesh(g, waterMat));
+  oceanMesh = new THREE.Mesh(g, waterMat.clone()); oceanMesh.material.uniforms.uAmp.value = 1; world.add(oceanMesh);
 }
 // The wave: a cross-section profile swept along X. It peels: open shoulder far ahead (-X), lip throwing near the surfer, whitewater behind (+X).
 // Profiles are (z, y) control points. A = flat water → face → crest → lip, B = crest → back of the wave.
-const PA0 = [[16,.02],[8,.03],[4,.1],[2,.62],[.6,1.45],[-.6,2.3],[-1.8,2.9],[-2.8,3.1],[-2.85,3.09],[-2.9,3.07]];
-const PA1 = [[16,.02],[8,.03],[4,.08],[2,.62],[.9,1.5],[.25,2.35],[-.15,3.05],[0,3.45],[.8,3.4],[1.5,2.6]];
-const PA2 = [[16,.02],[8,.25],[4,.8],[2,1.5],[.6,1.95],[-.6,2.1],[-1.8,2.0],[-2.8,1.8],[-2.85,1.78],[-2.9,1.75]];
-const PB0 = [[-2.8,3.1],[-5.5,2.35],[-9,1.05],[-14,.28],[-24,.02]];
-const PB1 = [[0,3.6],[-3,3.0],[-7,1.35],[-12,.32],[-24,.02]];
-const PB2 = [[-2.8,1.8],[-5.5,1.2],[-9,.6],[-14,.15],[-24,.02]];
+// Two kinds of wave. Profiles are (z, y) control points: A = flat water → face → crest → lip, B = crest → back.
+// 0 = open shoulder, 1 = breaking right now, 2 = broken (whitewater pile). Scaled to a ~2 m Snapper Rocks face below.
+const WAVES = {
+  // Barrelling: the face goes near-vertical at the top and the lip throws well out in front, leaving a tube to ride in
+  barrel: {
+    A0: [[16,.02],[8,.03],[4,.1],[2,.65],[.6,1.5],[-.5,2.4],[-1.6,3.0],[-2.6,3.2],[-2.65,3.19],[-2.7,3.17]],
+    A1: [[16,.02],[8,.03],[4,.1],[2,.72],[1.1,1.6],[.65,2.5],[.55,3.3],[1.0,3.8],[2.3,3.55],[3.3,2.3]],
+    B1: [[1.0,3.8],[-2.5,3.1],[-7,1.35],[-12,.32],[-24,.02]]},
+  // Crumbling: a softer, rounder face; the crest spills down the front instead of throwing
+  crumble: {
+    A0: [[16,.02],[8,.03],[4,.1],[2,.5],[.4,1.25],[-.9,2.0],[-2.1,2.55],[-3.1,2.75],[-3.15,2.74],[-3.2,2.72]],
+    A1: [[16,.02],[8,.04],[4,.14],[2,.6],[.6,1.35],[-.5,2.15],[-1.5,2.75],[-2.3,2.95],[-2.4,2.94],[-2.5,2.92]],
+    B1: [[-2.3,2.95],[-4.8,2.3],[-8.5,1.05],[-13,.28],[-24,.02]]},
+};
+const A2 = [[16,.02],[8,.25],[4,.8],[2,1.5],[.6,1.95],[-.6,2.1],[-1.8,2.0],[-2.8,1.8],[-2.85,1.78],[-2.9,1.75]];
+const B2 = [[-2.8,1.8],[-5.5,1.2],[-9,.6],[-14,.15],[-24,.02]];
+let waveKind = 'barrel', PA0, PA1, PA2, PB0, PB1, PB2;
 // Sized from Kelly Slater footage at Snapper Rocks: a ~2 m face, about a head above a standing surfer
-const HS = .7, ZS = .62; for (const P of [PA0, PA1, PA2, PB0, PB1, PB2]) for (const q of P) { q[1] *= HS; q[0] *= ZS; }
+const HS = .7, ZS = .62, sc = P => P.map(q => [q[0] * ZS, q[1] * HS]);
+function setProfiles(kind) {
+  const W = WAVES[kind];
+  PA0 = sc(W.A0); PA1 = sc(W.A1); PA2 = sc(A2);
+  PB0 = sc([W.A0[7], [W.A0[7][0] - 2.7, W.A0[7][1] * .76], [-9, 1.05], [-14, .28], [-24, .02]]); PB1 = sc(W.B1); PB2 = sc(B2);
+}
 const curlAt = x => x < -4 ? .6 * SS(x, -40, -4) : x < 0 ? .6 + .4 * (x + 4) / 4 : 1 + SS(x, 0, 3.5); // open shoulder → feathering in the pocket → lip pitching a couple of metres behind the surfer → whitewater pile
 const blendP = (P0, P1, P2, c) => {
   const [A, B, t] = c <= 1 ? [P0, P1, c] : [P1, P2, c - 1];
@@ -383,6 +417,7 @@ const blendP = (P0, P1, P2, c) => {
 };
 const XS = -90, XE = 45, NX = 270, NA = 90, NB = 30;
 const tips = [];
+const waveGroup = new THREE.Group(); world.add(waveGroup);
 const colsA = []; // wave cross-sections, one per step along the wave
 function strip(P0, P1, P2, NR, isA) {
   const pos = [], uv = [], foam = [], thin = [], idx = [];
@@ -394,14 +429,15 @@ function strip(P0, P1, P2, NR, isA) {
     for (let j = 0; j < NR; j++) {
       const t = j / (NR - 1), pt = curve.getPoint(t);
       let y = pt.y * taper;
-      if (c > 1) y += (c - 1) * (.32 * (Math.sin(x * 1.7 + pt.x * 2.3) * .5 + Math.sin(x * 4.1 - pt.x * 3.7) * .3 + Math.sin(x * 9.3 + pt.x * 7.1) * .2) + .25) * SS(t, .05, .3); // billowing foam pile
+      if (c > 1) y += (c - 1) * (.32 * (Math.sin(x * 1.7 + pt.x * 2.3) * .5 + Math.sin(x * 4.1 - pt.x * 3.7) * .3 + .2 * Math.sin(x * .9 - pt.x)) + .2) * SS(t, .05, .3); // foam pile (the billows are sprites)
       const z = pt.x;
       if (prev) arc += Math.hypot(z - prev[0], y - prev[1]);
       prev = [z, y];
       pos.push(x, y, z); uv.push(x / 4, arc / 2.5);
       const brk = Math.min(1, Math.max(0, c - 1));
       if (isA) {
-        foam.push(Math.max(brk * (t > .12 ? 1 : t / .12), SS(c, .8, 1) * SS(t, .94, 1), (1 - brk) * (1 - SS(t, .05, .2)) * .55)); // pitching lip; old foam lying in the trough
+        const spill = waveKind === 'crumble' ? SS(c, .7, 1) * SS(t, .78 - .3 * SS(c, .7, 1.1), .86) : SS(c, .8, 1) * SS(t, .94, 1);
+        foam.push(Math.max(brk * (t > .12 ? 1 : t / .12), spill, (1 - brk) * (1 - SS(t, .05, .2)) * .55)); // breaking crest; old foam lying in the trough
         thin.push((Math.exp(-(((t - .7) / .08) ** 2)) * .8 + (t > .78 ? Math.min(1, c) * .6 : 0)) * (1 - brk) * taper);
       } else {
         foam.push(brk * (1 - t) * .8);
@@ -424,10 +460,124 @@ function strip(P0, P1, P2, NR, isA) {
   g.setAttribute('foam', new THREE.Float32BufferAttribute(foam, 1));
   g.setAttribute('thin', new THREE.Float32BufferAttribute(thin, 1));
   g.setIndex(idx); g.computeVertexNormals();
-  world.add(new THREE.Mesh(g, waterMat));
+  waveGroup.add(new THREE.Mesh(g, waterMat));
 }
+// ---------- Whitewater, lip curtain and crest mist: soft billowing sprites animated on the GPU ----------
+// Modelled on the footage: a tall pile of bright, cloud-like foam with soft blue-grey shadows right beside the pocket,
+// a curtain from the pitching lip exploding at the base, and mist feathering back off the crest.
+const colAt = (x, t) => {
+  const fi = CL((x - XS) / (XE - XS) * NX, 0, NX), i = Math.round(fi), c = colsA[Math.min(i, colsA.length - 1)];
+  const fj = CL(t, 0, 1) * (NA - 1), j = Math.floor(fj), b = fj - j, p0 = c[j], p1 = c[Math.min(j + 1, NA - 1)];
+  return V(x, p0[1] + (p1[1] - p0[1]) * b, p0[0] + (p1[0] - p0[0]) * b);
+};
+function makePuffs(list) {
+  const n = list.length, base = new Float32Array(n * 3), seed = new Float32Array(n * 4);
+  list.forEach((p, i) => { base.set([p.b.x, p.b.y, p.b.z], i * 3); seed.set([Math.random(), p.size, p.kind, p.rate], i * 4); });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(base, 3));
+  g.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
+  const m = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: {uTime: {value: 0}, uPx: {value: 800}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}, uSun: {value: SUN}},
+    vertexShader: `attribute vec4 seed; uniform float uTime, uPx; varying float vA; varying float vShade; varying float vDist; varying float vKind;
+      void main(){
+        float s = seed.x, size = seed.y, kind = seed.z, rate = seed.w;
+        float ph = fract(uTime * rate + s);
+        vec3 p = position;
+        if (kind < .5) {            // whitewater billow: churns, swells up, rolls towards the beach, collapses
+          p += vec3(sin(uTime*1.3 + s*40.)*.25, sin(ph*3.1416)*.55*size, ph*1.6 + cos(uTime*.9 + s*17.)*.2);
+          vA = sin(ph*3.1416); size *= .6 + .7*sin(ph*3.1416);
+        } else if (kind < 1.5) {    // impact of the falling lip: bursts up and falls back
+          float up = 2.2 + 2.*fract(s*7.3);
+          p += vec3((fract(s*3.7)-.5)*1.2, up*ph - 4.9*ph*ph*1.4, ph*(.6 + fract(s*5.1)));
+          vA = (1. - ph) * .9; size *= .5 + ph;
+        } else if (kind > 2.5) {    // crumbling crest: foam tumbling down the front of the face, growing as it goes
+          p += vec3(sin(uTime*1.7 + s*30.)*.15, -ph*1.35, ph*.95);
+          vA = sin(ph*3.1416) * .95; size *= .6 + 1.1*ph;
+        } else {                    // crest mist: feathers off the lip and drifts back out to sea
+          p += vec3((fract(s*2.9)-.5)*.4, ph*.9, -ph*2.2);
+          vA = (1. - ph) * sin(min(ph*6., 3.1416)*.5) * .3; size *= .5 + ph;
+        }
+        vec4 mv = modelViewMatrix * vec4(p, 1.);
+        gl_Position = projectionMatrix * mv;
+        vDist = -mv.z; vKind = kind;
+        gl_PointSize = clamp(size * uPx / vDist, 1., 900.);
+        vShade = fract(s*13.1);
+      }`,
+    fragmentShader: `uniform vec3 uFog; uniform float uNear, uFar; varying float vA; varying float vShade; varying float vDist; varying float vKind;
+      void main(){
+        vec2 q = gl_PointCoord*2. - 1.; float r = dot(q, q); if (r > 1.) discard;
+        float a = pow(1. - r, 1.6) * vA;
+        // lit from above: bright tops, cool blue-grey undersides, like the footage
+        float lit = clamp(.62 + .38*(-q.y) + .12*(vShade-.5), 0., 1.);
+        vec3 c = mix(vec3(.6,.66,.72), vec3(.98,.99,1.), lit);
+        if (vKind > 1.5 && vKind < 2.5) c = vec3(.92,.95,.97);
+        float fd = smoothstep(uNear, uFar, vDist);
+        gl_FragColor = vec4(mix(c, uFog, fd), a * (1. - fd*.6));
+      }`
+  });
+  const pts = new THREE.Points(g, m); pts.frustumCulled = false; return pts;
+}
+let puffs, curtainMat = null;
+// Build (or rebuild) the wave of the given kind: surface, whitewater, mist and curtain
+function buildWave(kind) {
+waveKind = kind; setProfiles(kind); curtainMat = null;
+for (const o of [...waveGroup.children]) { waveGroup.remove(o); o.geometry && o.geometry.dispose(); }
+colsA.length = 0; tips.length = 0;
 strip(PA0, PA1, PA2, NA, true);
 strip(PB0, PB1, PB2, NB, false);
+const puffList = [];
+for (let k = 0; k < 2600; k++) { // the whitewater pile, from just behind the pocket back along the broken wave
+  const x = -.5 + Math.pow(Math.random(), 1.6) * 26, c = curlAt(x); if (c < 1.02) continue;
+  const b = colAt(x, .12 + Math.random() * .62); b.y += .1;
+  puffList.push({b, size: .7 + Math.random() * 1.1 * Math.min(1, c - .9), kind: 0, rate: .35 + Math.random() * .4});
+}
+for (let k = 0; k < (kind === 'barrel' ? 320 : 0); k++) { // where the lip lands: explosion at the base of the curtain, behind the tube
+  const x = .3 + Math.random() * 3; const b = colAt(x, .28 + Math.random() * .1);
+  puffList.push({b, size: .35 + Math.random() * .6, kind: 1, rate: .55 + Math.random() * .4});
+}
+for (let k = 0; k < 900; k++) { // mist feathering off the crest along the steep pocket and shoulder
+  const x = -14 + Math.random() * 15, c = curlAt(x); if (c < .3) continue;
+  const b = colAt(x, .78 + Math.random() * .05);
+  puffList.push({b, size: .12 + Math.random() * .2, kind: 2, rate: .3 + Math.random() * .3});
+}
+for (let k = 0; k < (kind === 'crumble' ? 900 : 0); k++) { // crumbling crest: foam tumbling down the front of the face
+  const x = -4 + Math.random() * 5, c = curlAt(x); if (c < .7) continue;
+  const b = colAt(x, .76 + Math.random() * .04);
+  puffList.push({b, size: .3 + Math.random() * .5, kind: 3, rate: .45 + Math.random() * .3});
+}
+puffs = makePuffs(puffList); waveGroup.add(puffs);
+// The lip's curtain (barrelling waves only): a translucent sheet falling from the lip tip to the base where it explodes
+if (kind === 'barrel') {
+  const NXC = 60, NR = 10, pos = [], uv = [], idx = [], edge = [];
+  for (let i = 0; i <= NXC; i++) {
+    const x = -3.6 + 6.8 * i / NXC, top = colAt(x, 1), bot = colAt(x, .3).add(V(0, 0, .25));
+    for (let j = 0; j <= NR; j++) {
+      const t = j / NR, p = top.clone().lerp(bot, t); p.z += Math.sin(t * Math.PI) * .35 * Math.min(1, curlAt(x)); // bowed outwards
+      pos.push(p.x, p.y, p.z); uv.push(x / 2 + (i / NXC) * 10, t); edge.push(Math.min(1, i / 8, (NXC - i) / 8));
+    }
+  }
+  for (let i = 0; i < NXC; i++) for (let j = 0; j < NR; j++) { const a = i * (NR + 1) + j, b = a + NR + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('edge', new THREE.Float32BufferAttribute(edge, 1)); g.setIndex(idx);
+  curtainMat = new THREE.ShaderMaterial({transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: {uTime: {value: 0}, uFog: {value: HORIZON}},
+    vertexShader: `attribute float edge; varying float vEdge; varying vec2 vUv; void main(){ vUv = uv; vEdge = edge; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: `uniform float uTime; varying vec2 vUv; varying float vEdge;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+      float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+1.), f.x), f.y); }
+      void main(){
+        float streak = n2(vec2(vUv.x*9., vUv.y*2. - uTime*1.6)) * .6 + n2(vec2(vUv.x*23., vUv.y*4. - uTime*2.3)) * .4;
+        float white = smoothstep(.35, 1., vUv.y + streak*.5);
+        vec3 c = mix(vec3(.2,.55,.5), vec3(.95,.97,.98), white);
+        float a = mix(.55, .95, white) * smoothstep(0., .08, vUv.y) * (1. - smoothstep(.9, 1., vUv.y)) * vEdge; // fades out at both ends, no hard edge
+        gl_FragColor = vec4(c, a);
+      }`});
+  waveGroup.add(new THREE.Mesh(g, curtainMat));
+}
+}
+buildWave('barrel');
+
+
 // A point on the face: x along the wave (+ = towards the curl), h = 0 bottom of the face .. 1 just under the lip
 function surfPt(x, h) {
   const fi = CL((x - XS) / (XE - XS) * NX, 0, NX - 1e-3), i = Math.floor(fi), a = fi - i;
@@ -441,7 +591,7 @@ function dot() { const c = document.createElement('canvas'); c.width = c.height 
 const SP = 1400, spPos = new Float32Array(SP * 3), spSeed = Float32Array.from({length: SP * 3}, () => Math.random());
 const spray = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(spPos, 3)),
   new THREE.PointsMaterial({color: 0xffffff, size: .06, map: dot(), transparent: true, opacity: .7, depthWrite: false}));
-world.add(spray);
+world.add(spray); spray.visible = false; // replaced by the sprite whitewater and mist
 const tipsNear = tips.filter(t => t.x > -8 && t.x < 30 && t.c > .7);
 // Spray thrown off the tail in hard turns (the fans in the footage)
 const FN = 900, fPos = new Float32Array(FN * 3), fVel = new Float32Array(FN * 3), fLife = new Float32Array(FN);
@@ -753,7 +903,7 @@ function step(dt) {
   if (T >= ride[ride.length - 1].t - .01) { // end of the ride: score it and paddle into the next wave
     const avg = results.length ? results.reduce((a, b) => a + b, 0) / results.length : 0;
     if (mode === 'cam') { waves.push(avg); toast('Wave ' + wave + ' · ' + Math.round(avg * 100) + '%'); }
-    wave++; seed = (seed * 9301 + 49297) % 233280; ride = makeRide(seed); restart();
+    wave++; seed = (seed * 9301 + 49297) % 233280; buildWave(seed % 2 ? 'barrel' : 'crumble'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind];
   }
   const k = holding || keys[nextKey] || keys[keys.length - 1];
   $('phase').textContent = holding ? (wait && mode === 'cam' ? 'Hold it, match the surfer' : 'Now') : 'Next';
@@ -829,8 +979,11 @@ function frame(now) {
   updFan(sdt);
 
   world.scale.x = goofy ? -1 : 1;
-  waterMat.uniforms.uFlow.value = flow;
-  updSpray(simT * 2 + flow * .3);
+  waterMat.uniforms.uFlow.value = flow; waterMat.uniforms.uTime.value = simT;
+  for (const k of ['uFlow', 'uTime', 'uNear', 'uFar']) oceanMesh.material.uniforms[k].value = waterMat.uniforms[k].value;
+  puffs.material.uniforms.uTime.value = simT; if (curtainMat) curtainMat.uniforms.uTime.value = simT;
+  puffs.material.uniforms.uPx.value = renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360));
+  puffs.material.uniforms.uNear.value = waterMat.uniforms.uNear.value; puffs.material.uniforms.uFar.value = waterMat.uniforms.uFar.value;
   // Chase cam (Kelly Slater's Pro Surfer style): low behind the tail, a little to the shore side, swinging with the board
   // Chase cam: circles the rider, behind the tail and swinging part way with the turns, always on the open-face side, always facing the rider
   let off = V(dir, 0, .45).normalize().applyAxisAngle(UP, heading * .45);
@@ -856,14 +1009,16 @@ $('go').onclick = startCamera;
 restart();
 $('demo').onclick = () => { mode = 'demo'; $('start').style.display = 'none'; me.show(true); restart(); };
 $('stance').onclick = e => { goofy = !goofy; e.target.textContent = goofy ? 'Goofy foot' : 'Regular foot'; e.target.setAttribute('aria-pressed', goofy); };
+const WNAME = {barrel: 'Barrelling', crumble: 'Crumbly'};
 const VIEWS = {beach: 'from the beach', line: 'chase cam', back: 'behind you'};
 $('view').onclick = e => { const ks = Object.keys(VIEWS); view = ks[(ks.indexOf(view) + 1) % ks.length]; e.target.textContent = 'View: ' + VIEWS[view]; };
 $('speed').oninput = e => { speed = +e.target.value; $('speedv').textContent = speed.toFixed(2) + '×'; };
 $('wait').onclick = e => { wait = !wait; e.target.setAttribute('aria-pressed', wait); };
 $('restart').onclick = restart;
-$('newwave').onclick = () => { seed = Math.floor(Math.random() * 1e6); ride = makeRide(seed); restart(); toast('New wave'); };
+$('newwave').onclick = () => { seed = Math.floor(Math.random() * 1e6); buildWave(Math.random() < .5 ? 'barrel' : 'crumble'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind]; toast('New wave · ' + WNAME[waveKind].toLowerCase()); };
+$('wtype').onclick = () => { buildWave(waveKind === 'barrel' ? 'crumble' : 'barrel'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind]; };
 addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Go'); } });
-window.__surf = {setView: v => view = v, get state() { return {turn: window.__turn, T, key: holding && holding.key, nextKey, match, results: results.length, mode, rail}; }, ride: () => ride, setT: t => { T = t; holding = null; nextKey = keyList().findIndex(k => k.t > t); if (nextKey < 0) nextKey = keyList().length; }, pause: v => paused = v};
+window.__surf = {setView: v => view = v, wave: k => { buildWave(k); ride = makeRide(seed); restart(); }, get state() { return {turn: window.__turn, T, key: holding && holding.key, nextKey, match, results: results.length, mode, rail}; }, ride: () => ride, setT: t => { T = t; holding = null; nextKey = keyList().findIndex(k => k.t > t); if (nextKey < 0) nextKey = keyList().length; }, pause: v => paused = v};
 }
 </script>
 </body>
