@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Surf t'ai chi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#06222e;--acc:#ff6b3d;--good:#5fe0a0;--panel:rgba(6,34,46,.74)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#9fd3e0;color:#fff;font:16px/1.4 Overpass,system-ui,sans-serif}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;left:16px;top:16px;width:min(440px,calc(100vw - 32px));background:var(--panel);border-radius:14px;padding:14px 16px;backdrop-filter:blur(6px)}
+.next{font-size:13px;opacity:.75}
+.move{font-size:32px;font-weight:800;line-height:1.05}
+.cue{margin-top:6px;font-size:17px}
+.mrow{display:flex;align-items:center;gap:12px;margin-top:12px}
+.meter{flex:1;height:14px;border-radius:7px;background:rgba(255,255,255,.18);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--acc);transition:width .12s}
+.pct{font-size:28px;font-weight:800;width:72px;text-align:right}
+.steps{display:flex;gap:4px;margin-top:12px}
+.steps span{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.2)}
+.steps .on{background:#fff}.steps .done{background:var(--good)}.steps .miss{background:var(--acc)}
+.stats{margin-top:8px;font-size:14px;opacity:.85}
+.warn{margin-top:8px;font-size:14px;color:#ffd166;min-height:0}
+#cam{position:fixed;right:16px;bottom:16px;width:240px;aspect-ratio:4/3;border-radius:12px;overflow:hidden;background:#000;display:none}
+#cam video,#cam canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.ctrl{position:fixed;left:16px;bottom:16px;background:var(--panel);border-radius:14px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-width:calc(100vw - 290px)}
+button{font:inherit;font-weight:700;min-height:44px;padding:0 16px;border-radius:10px;border:0;background:#fff;color:var(--ink);cursor:pointer}
+button.alt{background:rgba(255,255,255,.15);color:#fff}
+button[aria-pressed=true]{background:var(--acc);color:#fff}
+button:focus-visible{outline:3px solid #ffd166;outline-offset:2px}
+label{font-size:14px;display:flex;gap:8px;align-items:center}
+input[type=range]{width:120px;accent-color:var(--acc)}
+.start{position:fixed;inset:0;display:grid;place-items:center;background:rgba(6,34,46,.6)}
+.card{background:var(--ink);padding:28px;border-radius:18px;max-width:540px;margin:16px}
+.card h1{margin:0 0 10px;font-size:46px;line-height:1.05;font-weight:800}
+.card ol{padding-left:20px;margin:12px 0 20px}.card li{margin:4px 0}
+.card .err{color:#ffd166;margin-top:12px}
+.toast{position:fixed;left:50%;top:24%;transform:translateX(-50%);font-size:46px;font-weight:800;text-shadow:0 3px 14px rgba(0,0,0,.45);opacity:0;transition:opacity .35s;pointer-events:none;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud">
+  <div class="next" id="phase">Next move</div>
+  <div class="move" id="move">Stance</div>
+  <div class="cue" id="cue">Feet wide, knees soft, chest facing the wave.</div>
+  <div class="mrow"><div class="meter"><i id="bar"></i></div><div class="pct" id="pct">–</div></div>
+  <div class="steps" id="steps"></div>
+  <div class="stats" id="stats">Wave 1</div>
+  <div class="warn" id="warn"></div>
+</div>
+
+<div class="ctrl">
+  <button class="alt" id="stance" aria-pressed="false">Regular foot</button>
+  <label>Slow-mo <input id="speed" type="range" min="0.1" max="0.6" step="0.05" value="0.25"><span id="speedv">0.25×</span></label>
+  <button id="wait" aria-pressed="true">Wait for me</button>
+  <button class="alt" id="restart">Restart wave</button>
+</div>
+
+<div id="cam"><video id="video" playsinline muted></video><canvas id="ov"></canvas></div>
+<div class="toast" id="toast"></div>
+
+<div class="start" id="start">
+  <div class="card">
+    <h1>Surf t'ai chi</h1>
+    <div>Slow-motion surfing drills. Match the glowing ghost with your own body.</div>
+    <ol>
+      <li>Put your laptop or webcam about 2.5–3 m away so your whole body is in view, feet included.</li>
+      <li>Face the screen like you are facing the wave. Feet wide, side by side.</li>
+      <li>Your avatar is seen from behind. Move slowly and line it up with the ghost. Limbs turn green when they match.</li>
+    </ol>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <button id="go">Start with camera</button>
+      <button class="alt" id="demo">Watch demo (no camera)</button>
+    </div>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+{
+const $ = id => document.getElementById(id);
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const MPV = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+
+// ---------- Body model ----------
+// Avatar frame: +X = person's right, +Y = up, person faces -Z (towards the wave, away from the viewer).
+const LEN = {thigh: .44, shin: .43, ua: .29, fa: .27, torso: .5, shW: .38, hipW: .24, ank: .08};
+const BT = 0.05; // board top
+
+const DRAW = [ // [from, to, radius]
+  ['hipM','shM',.12],['lSh','rSh',.055],['lHip','rHip',.08],
+  ['lSh','lEl',.05],['lEl','lWr',.042],['rSh','rEl',.05],['rEl','rWr',.042],
+  ['lHip','lKn',.07],['lKn','lAn',.055],['rHip','rKn',.07],['rKn','rAn',.055],
+  ['lAn','lToe',.04],['rAn','rToe',.04]];
+const SCORE = [ // [from, to, weight]
+  ['lSh','lEl',1],['lEl','lWr',.6],['rSh','rEl',1],['rEl','rWr',.6],
+  ['lHip','lKn',1.4],['lKn','lAn',1.4],['rHip','rKn',1.4],['rKn','rAn',1.4],
+  ['hipM','shM',2],['lSh','rSh',1.6],['lHip','rHip',.8]];
+
+const ry = (v, a) => v.clone().applyAxisAngle(V(0,1,0), a);
+function ik(H, A, a, b, pole) {
+  const d0 = A.clone().sub(H), d = Math.min(d0.length(), a + b - 1e-3), dir = d0.normalize();
+  const along = (d*d + a*a - b*b) / (2*d), h = Math.sqrt(Math.max(0, a*a - along*along));
+  const pn = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+  return H.clone().add(dir.clone().multiplyScalar(along)).add(pn.multiplyScalar(h));
+}
+function addMid(p) {
+  p.hipM = p.lHip.clone().add(p.rHip).multiplyScalar(.5);
+  p.shM = p.lSh.clone().add(p.rSh).multiplyScalar(.5);
+  return p;
+}
+function ground(p) { // feet onto the board
+  const m = Math.min(p.lAn.y, p.rAn.y, p.lToe.y, p.rToe.y);
+  for (const n in p) p[n].y += BT + .03 - m;
+  return p;
+}
+// Build a ghost pose from a few readable parameters (regular foot: left foot leads, travelling to screen left)
+function build(k) {
+  const p = {}, c = V(k.cx, k.hipH, k.cz);
+  p.lHip = c.clone().add(ry(V(-LEN.hipW/2,0,0), k.hipTwist));
+  p.rHip = c.clone().add(ry(V(LEN.hipW/2,0,0), k.hipTwist));
+  p.lAn = V(-k.w/2, LEN.ank, 0); p.rAn = V(k.w/2, LEN.ank, 0);
+  p.lToe = V(-k.w/2 - .02, .03, -.16); p.rToe = V(k.w/2 + .02, .03, -.16);
+  p.lKn = ik(p.lHip, p.lAn, LEN.thigh, LEN.shin, V(-.35,0,-1));
+  p.rKn = ik(p.rHip, p.rAn, LEN.thigh, LEN.shin, V(.35,0,-1));
+  const sp = V(k.side, 1, k.lean).normalize();
+  const shM = c.clone().add(sp.clone().multiplyScalar(LEN.torso));
+  p.lSh = shM.clone().add(ry(V(-LEN.shW/2,0,0), k.twist));
+  p.rSh = shM.clone().add(ry(V(LEN.shW/2,0,0), k.twist));
+  const arm = (s, u, f) => {
+    const e = p[s].clone().add(ry(V(...u).normalize(), k.twist).multiplyScalar(LEN.ua));
+    return [e, e.clone().add(ry(V(...f).normalize(), k.twist).multiplyScalar(LEN.fa))];
+  };
+  [p.lEl, p.lWr] = arm('lSh', k.la[0], k.la[1]);
+  [p.rEl, p.rWr] = arm('rSh', k.ra[0], k.ra[1]);
+  p.nose = shM.clone().add(sp.clone().multiplyScalar(.2)).add(ry(V(0,0,-.09), k.twist + k.look));
+  return ground(addMid(p));
+}
+function mirror(p) {
+  const q = {};
+  for (const n in p) {
+    const m = n[0] === 'l' ? 'r' + n.slice(1) : n[0] === 'r' ? 'l' + n.slice(1) : n;
+    q[m] = V(-p[n].x, p[n].y, p[n].z);
+  }
+  return q;
+}
+const lerpK = (a, b, t) => {
+  const L = (x, y) => Array.isArray(x) ? x.map((v, i) => L(v, y[i])) : x + (y - x) * t;
+  const o = {}; for (const key in a) o[key] = L(a[key], b[key]); return o;
+};
+const ease = t => t < .5 ? 2*t*t : 1 - (-2*t + 2)**2 / 2;
+
+// ---------- The drill ----------
+const DEF = {hipH:.8, w:.62, lean:-.12, side:0, twist:0, hipTwist:0, look:0, cx:0, cz:0,
+  la:[[-.7,-.55,-.3],[-.75,-.35,-.4]], ra:[[.6,-.75,-.15],[.45,-.7,-.45]]};
+const MOVES = [
+  {name:'Stance', cue:'Feet wide, knees soft, chest facing the wave. Lead hand points down the line.', k:{}},
+  {name:'Compress', cue:'Sink slowly. Bend your knees and ankles, chest over your toes.',
+    k:{hipH:.66, lean:-.32, la:[[-.6,-.6,-.5],[-.6,-.5,-.6]], ra:[[.4,-.8,-.4],[.3,-.7,-.6]]}},
+  {name:'Bottom turn', cue:'Stay low and press through your toes. Lead hand reaches to the wave. Look up at the lip.',
+    k:{hipH:.63, lean:-.45, twist:.35, hipTwist:.15, look:.2, la:[[-.35,-.7,-.6],[-.25,-.75,-.6]], ra:[[.15,-.5,-.85],[-.25,-.35,-.9]]}},
+  {name:'Extend', cue:'Rise up the face. Straighten your legs slowly and let your arms lift.',
+    k:{hipH:.87, lean:-.08, twist:.2, la:[[-.8,-.05,-.4],[-.85,.2,-.3]], ra:[[.7,-.2,-.5],[.6,0,-.7]]}},
+  {name:'Top turn', cue:'Wind your shoulders back. Trail arm swings behind you. Weight onto your heels.',
+    k:{hipH:.76, lean:.18, side:.05, twist:-.7, hipTwist:-.3, look:-.3, la:[[.2,-.5,-.75],[.45,-.35,-.6]], ra:[[.55,-.35,.7],[.4,-.3,.8]]}},
+  {name:'Reset', cue:'Come back down and square up for the next section.', k:{hipH:.72, lean:-.2}}];
+const K = MOVES.map(m => ({...DEF, ...m.k}));
+const N = K.length;
+
+// ---------- Scene ----------
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias: true, preserveDrawingBuffer: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa8dbe6);
+scene.fog = new THREE.Fog(0xa8dbe6, 14, 40);
+const cam = new THREE.PerspectiveCamera(50, 1, .05, 100);
+scene.add(new THREE.HemisphereLight(0xe8fbff, 0x0b4f6c, 1.6));
+const sun = new THREE.DirectionalLight(0xfff2d8, 2.2); sun.position.set(4, 8, 6); scene.add(sun);
+
+// Water: a wall of wave in front (-Z), flat water under the board
+const WG = new THREE.PlaneGeometry(60, 34, 150, 110); WG.rotateX(-Math.PI/2); WG.translate(0, 0, -8);
+const wpos = WG.attributes.position, wbase = Float32Array.from(wpos.array);
+const wcol = new Float32Array(wpos.count * 3); WG.setAttribute('color', new THREE.BufferAttribute(wcol, 3));
+const water = new THREE.Mesh(WG, new THREE.MeshStandardMaterial({vertexColors: true, roughness: .35, metalness: .05}));
+scene.add(water);
+const deep = new THREE.Color(0x0a5a78), mid = new THREE.Color(0x2fa9bb), foam = new THREE.Color(0xeef9fa), tmp = new THREE.Color();
+const waveH = (x, z, t) => {
+  const face = 3.3 / (1 + Math.exp((z + 5.2) * 1.25)) * (1 + .08 * Math.sin(x * .18 + t * .5));
+  return face + .05 * Math.sin(x * 1.3 + t * 1.6) + .04 * Math.sin(x * .6 + z * 1.2 + t);
+};
+function updWater(t) {
+  for (let i = 0; i < wpos.count; i++) {
+    const x = wbase[i*3], z = wbase[i*3+2], y = waveH(x, z, t);
+    wpos.array[i*3+1] = y;
+    const h = y / 3.3;
+    if (h > .9) tmp.copy(mid).lerp(foam, Math.min(1, (h - .9) * 10));
+    else tmp.copy(deep).lerp(mid, Math.min(1, h * 1.3 + .25 * Math.sin(x * 2.1 + t * 1.6) ** 8));
+    wcol[i*3] = tmp.r; wcol[i*3+1] = tmp.g; wcol[i*3+2] = tmp.b;
+  }
+  wpos.needsUpdate = true; WG.attributes.color.needsUpdate = true; WG.computeVertexNormals();
+}
+// Spray drifting along the crest
+const SP = 400, spPos = new Float32Array(SP * 3), spSeed = Float32Array.from({length: SP}, () => Math.random());
+const spray = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(spPos, 3)),
+  new THREE.PointsMaterial({color: 0xffffff, size: .08, transparent: true, opacity: .8}));
+scene.add(spray);
+function updSpray(t) {
+  for (let i = 0; i < SP; i++) {
+    const s = spSeed[i], x = ((s * 997 + t * 1.2) % 30) - 15;
+    spPos[i*3] = x; spPos[i*3+1] = 3.25 + .35 * Math.abs(Math.sin(s * 50 + t * 2)); spPos[i*3+2] = -8.6 - s * 2.5;
+  }
+  spray.geometry.attributes.position.needsUpdate = true;
+}
+
+// Board
+const rig = new THREE.Group(); scene.add(rig);
+const board = new THREE.Group(); rig.add(board);
+const bg = new THREE.CapsuleGeometry(.26, 1.55, 6, 20); bg.rotateZ(Math.PI/2); bg.scale(1, .14, 1);
+board.add(new THREE.Mesh(bg, new THREE.MeshStandardMaterial({color: 0xfdfcf7, roughness: .4})));
+const str = new THREE.Mesh(new THREE.BoxGeometry(1.6, .075, .03), new THREE.MeshStandardMaterial({color: 0xff6b3d}));
+board.add(str);
+
+// Figures
+const cyl = new THREE.CylinderGeometry(1, 1, 1, 14), sph = new THREE.SphereGeometry(1, 18, 14), UP = V(0,1,0);
+class Figure {
+  constructor(color, ghost) {
+    this.g = new THREE.Group(); rig.add(this.g);
+    const mk = () => ghost
+      ? new THREE.MeshStandardMaterial({color, emissive: color, emissiveIntensity: .7, transparent: true, opacity: .32, depthWrite: false})
+      : new THREE.MeshStandardMaterial({color, roughness: .55});
+    this.limbs = DRAW.map(([a, b, r]) => {
+      const m = mk(), mesh = new THREE.Mesh(cyl, m), ja = new THREE.Mesh(sph, m);
+      ja.scale.setScalar(r * 1.05); this.g.add(mesh, ja);
+      return {a, b, r, mesh, ja, m};
+    });
+    this.headM = mk(); this.head = new THREE.Mesh(sph, this.headM); this.head.scale.setScalar(.115); this.g.add(this.head);
+    if (ghost) this.g.renderOrder = 2;
+    this.base = new THREE.Color(color);
+  }
+  set(p, per) {
+    for (const L of this.limbs) {
+      const A = p[L.a], B = p[L.b], d = B.clone().sub(A), len = d.length();
+      L.mesh.position.copy(A).addScaledVector(d, .5);
+      L.mesh.scale.set(L.r, len, L.r);
+      L.mesh.quaternion.setFromUnitVectors(UP, d.normalize());
+      L.ja.position.copy(A);
+      if (per) {
+        const s = per[L.a + L.b];
+        if (s !== undefined) L.m.color.setHSL(s * .33, .75, .5); else L.m.color.copy(this.base);
+      }
+    }
+    const fwd = p.nose.clone().sub(p.shM); fwd.y = 0;
+    this.head.position.copy(p.nose).add(V(0, .03, 0)).addScaledVector(fwd.normalize(), -.06);
+  }
+  show(v) { this.g.visible = v; }
+}
+const ghost = new Figure(0x8ff6ff, true);
+const me = new Figure(0xffffff, false);
+me.show(false);
+
+// ---------- Tracking ----------
+class OneEuro {
+  constructor(minCut = 1.0, beta = .4) { this.mc = minCut; this.b = beta; this.x = null; this.dx = 0; }
+  a(c, dt) { const tau = 1 / (2 * Math.PI * c); return 1 / (1 + tau / dt); }
+  f(v, t) {
+    if (this.x === null) { this.x = v; this.t = t; return v; }
+    const dt = Math.max(1e-3, t - this.t); this.t = t;
+    const ad = this.a(1, dt); this.dx = ad * (v - this.x) / dt + (1 - ad) * this.dx;
+    const al = this.a(this.mc + this.b * Math.abs(this.dx), dt);
+    return this.x = al * v + (1 - al) * this.x;
+  }
+}
+const MP = {nose:0,lSh:11,rSh:12,lEl:13,rEl:14,lWr:15,rWr:16,lHip:23,rHip:24,lKn:25,rKn:26,lAn:27,rAn:28,lToe:31,rToe:32};
+const filt = Object.fromEntries(Object.keys(MP).map(n => [n, [new OneEuro(), new OneEuro(), new OneEuro(.6, .2)]]));
+function fromLandmarks(wl, t) {
+  const p = {};
+  for (const n in MP) { const l = wl[MP[n]], f = filt[n]; p[n] = V(f[0].f(-l.x, t), f[1].f(-l.y, t), f[2].f(l.z, t)); }
+  return ground(addMid(p));
+}
+function score(u, g) {
+  let s = 0, w = 0; const per = {};
+  for (const [a, b, wt] of SCORE) {
+    const d1 = u[b].clone().sub(u[a]).normalize(), d2 = g[b].clone().sub(g[a]).normalize();
+    const ang = Math.acos(Math.min(1, Math.max(-1, d1.dot(d2))));
+    const sc = Math.max(0, 1 - ang / (Math.PI / 3.4));
+    per[a + b] = sc; s += sc * wt; w += wt;
+  }
+  return {total: s / w, per};
+}
+
+let mode = 'idle', lm = null, userPose = null, lastVT = -1;
+const video = $('video'), ov = $('ov'), octx = ov.getContext('2d');
+
+async function startCamera() {
+  $('err').textContent = 'Asking for the camera…';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({video: {width: 640, height: 480, facingMode: 'user'}, audio: false});
+    video.srcObject = stream; await video.play();
+    $('err').textContent = 'Loading the body tracker (about 10 MB)…';
+    const vision = await import(MPV + '/vision_bundle.mjs');
+    const fs = await vision.FilesetResolver.forVisionTasks(MPV + '/wasm');
+    const opts = d => ({baseOptions: {modelAssetPath: MODEL, delegate: d}, runningMode: 'VIDEO', numPoses: 1,
+      minPoseDetectionConfidence: .5, minTrackingConfidence: .5});
+    try { lm = await vision.PoseLandmarker.createFromOptions(fs, opts('GPU')); }
+    catch { lm = await vision.PoseLandmarker.createFromOptions(fs, opts('CPU')); }
+    ov.width = video.videoWidth; ov.height = video.videoHeight;
+    $('cam').style.display = 'block'; $('start').style.display = 'none';
+    mode = 'cam'; me.show(true); restart();
+  } catch (e) {
+    $('err').textContent = 'Could not start: ' + (e && e.message ? e.message : e) +
+      '. Open this file in Chrome on a computer with a webcam and allow camera access.';
+  }
+}
+const LINKS = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32]];
+function track(now) {
+  if (!lm || video.readyState < 2 || video.currentTime === lastVT) return;
+  lastVT = video.currentTime;
+  const r = lm.detectForVideo(video, now);
+  octx.clearRect(0, 0, ov.width, ov.height);
+  if (!r.worldLandmarks || !r.worldLandmarks.length) { $('warn').textContent = 'Step into view.'; userPose = null; return; }
+  const n = r.landmarks[0];
+  octx.strokeStyle = '#5fe0a0'; octx.lineWidth = 3;
+  for (const [a, b] of LINKS) { octx.beginPath(); octx.moveTo(n[a].x * ov.width, n[a].y * ov.height); octx.lineTo(n[b].x * ov.width, n[b].y * ov.height); octx.stroke(); }
+  const feetSeen = Math.min(n[27].visibility ?? 1, n[28].visibility ?? 1) > .5;
+  $('warn').textContent = feetSeen ? '' : 'Step back until your feet are in view.';
+  userPose = fromLandmarks(r.worldLandmarks[0], now / 1000);
+}
+
+// ---------- Game state ----------
+let goofy = false, speed = .25, wait = true;
+let seg = 0, u = 0, phase = 'move', holdT = 0, okT = 0, best = 0, results = [], wave = 1, waves = [], match = 0;
+let paused = false, demoHist = [], boardZ = 0, boardZv = 0, rail = 0, yaw = 0;
+const steps = $('steps'); steps.innerHTML = MOVES.map(() => '<span></span>').join('');
+
+function restart() { seg = 0; u = 0; phase = 'move'; results = []; holdT = 0; okT = 0; best = 0; drawSteps(); }
+function drawSteps() {
+  [...steps.children].forEach((s, i) => { s.className = i < results.length ? (results[i] >= .7 ? 'done' : 'miss') : i === results.length ? 'on' : ''; });
+}
+let toastT;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, 1400); }
+const grade = s => s >= .85 ? 'Clean' : s >= .7 ? 'Good' : 'Keep working';
+
+function ghostK() { const nx = (seg + 1) % N; return phase === 'move' ? lerpK(K[seg], K[nx], ease(u)) : K[seg]; }
+const pose = k => goofy ? mirror(build(k)) : build(k);
+
+function step(dt, tsec) {
+  const target = phase === 'move' ? (seg + 1) % N : seg;
+  const tracking = mode !== 'idle';
+  if (phase === 'move') {
+    const follow = wait && tracking ? Math.min(1, Math.max(.3, .3 + match)) : 1;
+    u += dt * speed * follow / 1.3;
+    if (u >= 1) { u = 0; seg = (seg + 1) % N; phase = 'hold'; holdT = 0; okT = 0; best = 0; }
+  } else {
+    holdT += dt; best = Math.max(best, match);
+    okT = match >= .7 ? okT + dt : 0;
+    const done = !tracking ? holdT > 1.5 : wait ? okT > .5 || holdT > 12 : holdT > 1.2;
+    if (done) {
+      if (tracking) { results.push(best); toast(MOVES[seg].name + ' · ' + grade(best)); }
+      else results.push(1);
+      if (results.length >= N) {
+        const avg = results.reduce((a, b) => a + b, 0) / N; waves.push(avg);
+        if (tracking) setTimeout(() => toast('Wave ' + wave + ' · ' + Math.round(avg * 100) + '%'), 1500);
+        wave++; results = [];
+      }
+      drawSteps(); phase = 'move'; u = 0;
+    }
+  }
+  $('phase').textContent = phase === 'hold' ? (wait && tracking ? 'Hold it, match the ghost' : 'Hold') : 'Next move';
+  $('move').textContent = MOVES[target].name;
+  $('cue').textContent = MOVES[target].cue;
+  const bestW = waves.length ? Math.round(Math.max(...waves) * 100) + '%' : '–';
+  $('stats').textContent = 'Wave ' + wave + ' · move ' + (results.length + 1) + ' of ' + N + ' · best wave ' + bestW;
+}
+
+// Demo: a fake "you" that follows the ghost half a second late, a bit sloppy
+function demoPose(tsec) {
+  demoHist.push({t: tsec, k: ghostK()});
+  while (demoHist.length > 2 && demoHist[1].t < tsec - .6) demoHist.shift();
+  const k = JSON.parse(JSON.stringify(demoHist[0].k));
+  k.hipH += .03 * Math.sin(tsec * .9); k.twist += .12 * Math.sin(tsec * .7);
+  k.la[0][1] += .25 * Math.sin(tsec * 1.1); k.ra[1][2] += .3 * Math.sin(tsec * .8);
+  return pose(k);
+}
+
+// ---------- Loop ----------
+function resize() {
+  const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+let last = performance.now(), wt = 0;
+function frame(now) {
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  const tsec = now / 1000;
+  if (mode === 'cam') track(now);
+  if (!paused) { step(dt, tsec); wt += dt * (.25 + speed * 2.2); }
+  const gp = pose(ghostK());
+  let up = null;
+  if (mode === 'cam') up = userPose; else if (mode === 'demo') up = demoPose(tsec);
+  let per = null;
+  if (up) { const s = score(up, gp); match += (s.total - match) * Math.min(1, dt * 6); per = s.per; me.show(true); me.set(up, per); }
+  else { match *= .95; if (mode !== 'idle') me.show(false); }
+  ghost.set(gp);
+  const shown = up ? Math.round(match * 100) : null;
+  $('pct').textContent = shown === null ? '–' : shown + '%';
+  $('bar').style.width = (shown ?? 0) + '%';
+  $('bar').style.background = match >= .7 ? 'var(--good)' : 'var(--acc)';
+
+  // Board responds to the body steering it (yours, or the ghost when nobody is tracked)
+  const drv = up || gp;
+  const lean = drv.shM.z - drv.hipM.z;
+  const hipYaw = Math.atan2(-(drv.rHip.z - drv.lHip.z), drv.rHip.x - drv.lHip.x);
+  rail += (THREE.MathUtils.clamp(lean * 1.3, -.3, .3) - rail) * Math.min(1, dt * 4);
+  yaw += (hipYaw * .5 - yaw) * Math.min(1, dt * 4);
+  boardZv += (lean * 2.2 - boardZv) * Math.min(1, dt * 2); // lean towards the wave = climb the face
+  boardZ = THREE.MathUtils.clamp(boardZ + boardZv * dt * speed * 2, -2.4, 0);
+  boardZ += (-.6 - boardZ) * dt * .15;
+  updWater(wt); updSpray(wt);
+  const by = waveH(0, boardZ, wt);
+  rig.position.set(0, by, boardZ);
+  board.rotation.set(rail, yaw, 0);
+  const slope = (waveH(0, boardZ - .3, wt) - waveH(0, boardZ + .3, wt)) / .6;
+  rig.rotation.x = Math.atan(slope) * .8;
+  cam.position.lerp(V(0, by + 1.75, boardZ + 3.7), Math.min(1, dt * 3));
+  cam.lookAt(0, by + .95, boardZ - 2);
+  renderer.render(scene, cam);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- Controls ----------
+$('go').onclick = startCamera;
+$('demo').onclick = () => { mode = 'demo'; $('start').style.display = 'none'; me.show(true); restart(); };
+$('stance').onclick = e => { goofy = !goofy; e.target.textContent = goofy ? 'Goofy foot' : 'Regular foot'; e.target.setAttribute('aria-pressed', goofy); };
+$('speed').oninput = e => { speed = +e.target.value; $('speedv').textContent = speed.toFixed(2) + '×'; };
+$('wait').onclick = e => { wait = !wait; e.target.setAttribute('aria-pressed', wait); };
+$('restart').onclick = restart;
+addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Go'); } });
+window.__surf = {get state() { return {seg, u, phase, match, results, mode}; }, setMode: m => { mode = m; me.show(m !== 'idle'); }};
+}
+</script>
+</body>
+</html>
