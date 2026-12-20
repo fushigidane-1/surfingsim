@@ -13,6 +13,6 @@ Slow-motion "surfing t'ai chi". Stand in front of your webcam, watch your avatar
 - v6: the expert's body positions are measured from that footage with the pose tracker (`poselab.html`), rebuilt on the avatar with feet on the board; default camera is a long lens from the beach, like the footage.
 - "Watch an expert" runs without a camera: the avatar matches the ghost exactly, to check the model of good surfing.
 
-Versions: `index.html` is the latest. Older builds are kept as `v1.html` … `v17.html`.
+Versions: `index.html` is the latest. Older builds are kept as `v1.html` … `v18.html`.
 
 How the surfing and waves were measured from footage: see [ANALYSIS.md](ANALYSIS.md) (method), `data/kelly_snapper_frames.csv` (every frame, labelled and measured) and `tools/` (the analysis code).

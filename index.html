@@ -66,7 +66,7 @@ body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v17</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v18</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -348,9 +348,9 @@ const KEYS = {
 const MAN = {
   trim:    [[.5,-1.4,.55,'trim']],
   bottom:  [[.4,-.2,.1,'drop'],[.25,-.2,.02,'bottom','Bottom turn'],[.3,.2,.45,'project']],
-  top:     [[.3,.3,.6,'project'],[.4,.5,.8,'reach'],[.35,.3,.84,'turn','Top turn',80],[.3,.1,.6,'follow',null,150],[.4,-.3,.32,'land',null,100],[.35,-1.4,.25,'exit']],
-  reentry: [[.3,.3,.62,'project'],[.4,.6,.84,'reach'],[.35,.4,.9,'turn','Re-entry',90],[.3,.2,.6,'follow',null,150],[.4,-.2,.3,'land',null,115],[.35,-1.4,.22,'exit']],
-  barrel:  [[.35,.5,.36,'drop'],[1.0,.2,.4,'drop','Barrel'],[.45,-1.8,.5,'exit']],
+  top:     [[.3,.3,.6,'project'],[.4,.8,.8,'reach'],[.4,1.1,.86,'turn','Top turn'],[.3,2.1,.72,'follow'],[.4,2.5,.45,'land'],[.4,-1.2,.22,'exit']],
+  reentry: [[.3,.3,.62,'project'],[.4,.8,.84,'reach'],[.4,1.1,.92,'turn','Re-entry'],[.3,2.2,.76,'follow'],[.4,2.6,.45,'land'],[.4,-1.2,.22,'exit']],
+  barrel:  [[.4,.5,.45,'ride'],[1.0,.3,.4,'drop','Barrel'],[.45,-1.8,.5,'exit']], // stall high with the nose still down the line, settle under the lip, then race out
   pump:    [[.4,-1.2,.7,'pumpUp'],[.4,-1.4,.4,'pumpDown','Pump']],
   cutback: [[.4,-1.2,.35,'drop'],[.45,-.6,.72,'project'],[.45,2.8,.6,'cutback','Cutback'],[.5,4.4,.35,'cutArc'],[.35,1.5,.22,'rebound','Rebound'],[.4,-1.2,.3,'trim']],
 };
@@ -359,11 +359,14 @@ const MAN = {
 const EDGE = {crumble: 0, barrel: -2.6};
 const SPOT = {
   bottom:  (r, e) => e - .5 - r() * 1.3,  // at the base, right in front of the breaking section: whitewater within a board length or so behind him
-  reentry: (r, e) => e - .4 + r() * .5,   // the lip right where it's breaking; he lands back in with it
-  top:     (r, e) => e - 1.6 - r() * 1.6, // the open face a couple of metres ahead of the section
+  reentry: (r, e) => e - 2.2 + r() * .6,  // the lip just ahead of where it's breaking: the turn swings him back into it and he lands in the foam
+  top:     (r, e) => e - 3 - r() * 1.6,   // the open face a few metres ahead of the section (the turn carries him ~5 m back towards it)
   barrel:  r => -1.9 + r() * 1,           // inside the tube: under the falling lip, ahead of the foam ball
 };
-const SPIN_SIGN = 1;
+const SPIN_SIGN = 1, LEAD_K = .9, LEAD_SIGN = 1;
+// Which way the board is heading at time t (rad; regular-foot frame, before mirroring), from the path's velocity over the water
+function headingAt(t) { const e = .03, a = pathAt(t - e), b = pathAt(t + e), pa = surfPt(a.x, a.h), pb = surfPt(b.x, b.h);
+  return Math.atan2((pb.z - pa.z) / (2 * e), -((pb.x - pa.x) / (2 * e) - C)); }
 const C = 6; // how fast the wave peels along the beach, m/s
 function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 // Build one ride: the surfer stays in the pocket and does each move where it belongs on the wave
@@ -375,7 +378,7 @@ function makeRide(seed, kind = waveKind) {
     const segs = MAN[name].map(s => [...s]);
     if (to !== undefined) { // stretch the run-in so the key move lands at x = to
       const k = segs.findIndex(s => s[4]); let at = x; for (let i = 0; i <= k; i++) at += segs[i][1];
-      segs[0][1] += to - at; segs[0][0] = Math.max(segs[0][0], Math.abs(segs[0][1]) / 5); // no faster than 5 m/s relative to the curl
+      segs[0][1] += to - at; segs[0][0] = Math.max(segs[0][0], segs[0][1] > 0 ? segs[0][1] / 3 : -segs[0][1] / 5); // falling back towards the curl at most 3 m/s (so the board still moves forward over the water at 3 m/s or more), racing ahead at most 5 m/s
     }
     for (const [dt, dx, hh, pose, key, spin = 0] of segs) { t += dt; x += dx; h = hh; kf.push({t, x, h, pose, key, spin}); }
   };
@@ -422,7 +425,7 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.Shader
 // Water shader: fresnel sky reflection, backlit green where the wave is thin, scrolling foam and streaks
 const waterMat = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
-  uniforms: {uTime: {value: 0}, uAmp: {value: .3}, uFlow: {value: 0}, uSun: {value: SUN}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
+  uniforms: {uTime: {value: 0}, uAmp: {value: .3}, uFlow: {value: 0}, uPeel: {value: 0}, uSun: {value: SUN}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
   vertexShader: `attribute float foam; attribute float thin;
     uniform float uTime, uAmp;
     varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying float vFoam; varying float vThin;
@@ -439,7 +442,7 @@ const waterMat = new THREE.ShaderMaterial({
       w.xyz += d;
       vW = w.xyz; vN = normalize(normalize(mat3(modelMatrix)*normal) + vec3(n.x, 0., n.z));
       vUv = uv; vFoam = foam; vThin = thin; gl_Position = projectionMatrix*viewMatrix*w; }`,
-  fragmentShader: `uniform float uTime, uFlow, uNear, uFar; uniform vec3 uSun, uFog;
+  fragmentShader: `uniform float uTime, uFlow, uPeel, uNear, uFar; uniform vec3 uSun, uFog;
     varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying float vFoam; varying float vThin;
     float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
     float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
@@ -448,7 +451,10 @@ const waterMat = new THREE.ShaderMaterial({
     void main(){
       vec3 Vd = normalize(cameraPosition - vW);
       vec3 N = normalize(vN);
-      vec2 q = vUv*3. + vec2(uFlow*.4, -uFlow);
+      // The wave peels along the beach through still water: in the wave's frame (which this scene is drawn in) the
+      // water's texture streams towards the breaking part at the peel speed, so the surfer's speed over the water reads true
+      vec2 wu = vec2(vUv.x - uPeel, vUv.y);
+      vec2 q = wu*3. + vec2(0., -uFlow);
       float a = fbm(q), bx = fbm(q + vec2(.06,0.)), by = fbm(q + vec2(0.,.06));
       N = normalize(N + vec3(a-bx, 0., a-by)*3.);
       if (dot(N, Vd) < 0.) N = -N;
@@ -461,11 +467,11 @@ const waterMat = new THREE.ShaderMaterial({
       col = mix(col, glow, clamp(vThin, 0., 1.)*back*.85);
       col = mix(col, sky, fres*.9);
       col += pow(max(dot(N, normalize(uSun + Vd)), 0.), 120.)*vec3(1.,.97,.92)*.35;
-      float streak = smoothstep(.6, .9, fbm(vec2(vUv.x*1.2 + vUv.y*1.8, vUv.y*7. - uFlow*2.)))*(1. - vFoam)*smoothstep(.15, 1.2, vW.y); // diagonal flow lines up the face
+      float streak = smoothstep(.6, .9, fbm(vec2(wu.x*1.2 + vUv.y*1.8, vUv.y*7. - uFlow*2.)))*(1. - vFoam)*smoothstep(.15, 1.2, vW.y); // diagonal flow lines up the face
       col = mix(col, vec3(.7,.86,.86), streak*.28);
-      float fn = fbm(vUv*vec2(2.,3.) + vec2(uFlow*.15, -uFlow*.8));
+      float fn = fbm(wu*vec2(2.,3.) + vec2(0., -uFlow*.8));
       float f = smoothstep(.4, .65, vFoam + (fn - .5)*.8)*step(.02, vFoam);
-      if (vFoam > .02 && vFoam < .58 && vW.y < .3) { float l = abs(fbm(vUv*vec2(3.,7.) + vec2(uFlow*.04, 0.)) - .5); f = (1. - smoothstep(.02, .09, l)) * smoothstep(.0, .3, vFoam) * .85; } // lacy net of old foam in the trough
+      if (vFoam > .02 && vFoam < .58 && vW.y < .3) { float l = abs(fbm(wu*vec2(3.,7.)) - .5); f = (1. - smoothstep(.02, .09, l)) * smoothstep(.0, .3, vFoam) * .85; } // lacy net of old foam in the trough
       vec3 foamC = mix(vec3(.62,.68,.74), vec3(.96,.97,.99), .45 + .55 * max(dot(N, normalize(vec3(.2,.9,.4))), 0.)) * (.92 + .16 * fn);
       col = mix(col, foamC, f);
       float fd = smoothstep(uNear, uFar, length(cameraPosition - vW));
@@ -644,8 +650,9 @@ strip(PB0, PB1, PB2, NB, false);
 const puffList = [];
 for (let k = 0; k < 2600; k++) { // the whitewater pile, from just behind the pocket back along the broken wave
   const x = (kind === 'barrel' ? 1.2 : -.5) + Math.pow(Math.random(), 1.6) * 26, c = curlAt(x); if (c < 1.02) continue; // on a barrel the foam ball sits at the back of the tube, leaving it open
-  const b = colAt(x, .12 + Math.random() * .62); b.y += .1;
-  puffList.push({b, size: .7 + Math.random() * 1.1 * Math.min(1, c - .9), kind: 0, rate: .35 + Math.random() * .4});
+  const front = .4 + .6 * SS(x, 0, 6); // the leading edge of the whitewater is a low bore (Kelly lands in it and stays visible); it builds behind
+  const b = colAt(x, .12 + Math.random() * .62 * front); b.y += .1;
+  puffList.push({b, size: (.7 + Math.random() * 1.1 * Math.min(1, c - .9)) * front, kind: 0, rate: .35 + Math.random() * .4});
 }
 for (let k = 0; k < (kind === 'barrel' ? 320 : 0); k++) { // where the lip lands: explosion at the base of the curtain, behind the tube
   const x = -.8 + Math.random() * 4; const tip = colAt(x, 1); const b = V(x, .15 + Math.random() * .2, tip.z + .2 + Math.random() * .3);
@@ -985,7 +992,7 @@ function at(t, get) {
 const pathAt = t => at(t, k => ({x: k.x, h: k.h}));
 // Each step of a maneuver uses one of Kelly's measured body positions
 const SHAPE_OF = {trim:'trim', drop:'drop', bottom:'bottom', project:'project', top:'top', snap:'snap', land:'land', exit:'exit',
-  pumpUp:'pumpUp', pumpDown:'tall', cutback:'carve', cutArc:'ride', rebound:'drop', reach:'reach', turn:'turn', follow:'follow'};
+  pumpUp:'pumpUp', pumpDown:'tall', cutback:'carve', cutArc:'ride', rebound:'drop', reach:'reach', turn:'turn', follow:'follow', ride:'ride'};
 const SHAPE_ARR = {}; for (const n in SHAPE) { SHAPE_ARR[n] = {}; for (const k in SHAPE[n]) SHAPE_ARR[n][k] = SHAPE[n][k].toArray(); }
 const shapeAt = t => at(t, kk => SHAPE_ARR[SHAPE_OF[kk.pose]]);
 // Kinetic chain: the head is ahead in time, arms next, hips and legs last
@@ -996,7 +1003,16 @@ function ghostPose() {
   for (const side of ['l', 'r']) for (const k of ['El', 'Wr']) s[side + k] = rel(sa, side + k, sa[side + 'Sh']).map((v, i) => v + s[side + 'Sh'][i]);
   const look = at(T + .25, kk => ({v: LOOK[SHAPE_OF[kk.pose]]})).v; // the head turns first
   const o = {}; for (const k in s) o[k] = V(...s[k]);
-  const p = fromShape(o, look);
+  // The body leads the board: through a turn Kelly's chest and hips come round ~0.2 s before the board does, so his
+  // upper body is twisted towards where the board is about to point. Turn the trunk (hips nearly as much) towards the board's
+  // heading 0.2 s ahead, about a vertical axis through the hips; the feet stay put and the knees are re-solved.
+  const lead = CL(wrapA((headingAt(T + .2) - headingAt(T)) / DEG) * LEAD_K, -45, 45) * DEG * LEAD_SIGN;
+  if (Math.abs(lead) > .01) {
+    const hm = o.lHip.clone().add(o.rHip).multiplyScalar(.5), Yax = V(0, 1, 0);
+    for (const k in o) { const f = k === 'lHip' || k === 'rHip' ? .8 : /Kn|An|Heel|Toe|Ft/.test(k) ? 0 : 1; if (f) o[k] = o[k].clone().sub(hm).applyAxisAngle(Yax, lead * f).add(hm); }
+  }
+  const lookL = lead ? V(...look).applyAxisAngle(V(0, 1, 0), lead * 1.2).toArray() : look;
+  const p = fromShape(o, lookL);
   return goofy ? mirror(p) : p;
 }
 
@@ -1079,7 +1095,12 @@ function frame(now) {
   const pos = W(pa.x, pa.h);
   const vel = (a, b) => W(b.x, b.h).sub(W(a.x, a.h)).divideScalar(2 * e).add(V(-C * dir, 0, 0));
   const v0 = vel(p0, p1), v1 = vel(pa, p2);
-  const nose = v0.clone().normalize();
+  // The board points where it's going, but it can't flick round instantly when it nearly stops at the lip: its
+  // direction is the speed-weighted average of where it's heading over the surrounding ~0.4 s, so the pivot spreads out
+  // the way Kelly's does (~0.6 s for the half turn)
+  const nose = (() => { const sum = V(0, 0, 0);
+    for (let k = -4; k <= 4; k++) { const tk = T + k * .05, a = pathAt(tk - e), b = pathAt(tk + e); sum.addScaledVector(vel(a, b), Math.exp(-((k / 2.5) ** 2))); }
+    return sum.lengthSq() > 1e-6 ? sum.normalize() : v0.clone().normalize(); })();
   const n = (() => { const tg = surfPt(pa.x, pa.h + .02).sub(surfPt(pa.x, pa.h - .02)); return V(0, -tg.z, tg.y).normalize(); })();
   // At the lip Kelly swings the board round until the nose points back at the breaking part (measured: the nose turns
   // ~180° in ~0.6 s), more than the path's direction alone gives: 'spin' adds that swing, about the face's normal
@@ -1099,6 +1120,7 @@ function frame(now) {
   boardMesh.scale.x = dir; boardMesh.position.x = BOARD_X * dir; // nose forward for regular or goofy
   meG.rotation.set(rail * .35, 0, 0); ghostG.rotation.set(rail * .35, 0, 0);
   const heading = Math.atan2(dir * nose.z, -dir * nose.x); window.__turn = turn;
+  window.__kin = {noseAz: Math.round(Math.atan2(-nose.x * dir, nose.z) / DEG), velAz: Math.round(Math.atan2(-v0.x * dir, v0.z) / DEG), speed: +Math.hypot(v0.x, v0.z).toFixed(1)};
   // Hard turns high on the face throw a fan of spray off the tail
   const sdt = paused ? 0 : dt * speed;
   if (sdt > 0 && Math.abs(turn) > 1.4 && pa.h > .4) {
@@ -1110,6 +1132,7 @@ function frame(now) {
 
   world.scale.x = goofy ? -1 : 1;
   waterMat.uniforms.uFlow.value = flow; waterMat.uniforms.uTime.value = simT;
+  waterMat.uniforms.uPeel.value = simT * C / 4; oceanMesh.material.uniforms.uPeel.value = simT * C / 5; // wave uv: 4 m per unit; ocean: 5 m
   for (const k of ['uFlow', 'uTime', 'uNear', 'uFar']) oceanMesh.material.uniforms[k].value = waterMat.uniforms[k].value;
   puffs.material.uniforms.uTime.value = simT; if (curtainMat) curtainMat.uniforms.uTime.value = simT;
   puffs.material.uniforms.uPx.value = renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360));

@@ -168,6 +168,35 @@ So over about 0.7 s his chest swings about 160°, from facing the wave to facing
 - **Timing:** top turns and re-entries now run project → reach (0.4 s) → turn (0.35 s, the key moment) → follow (0.3 s) → land (0.4 s) → exit.
 - **Check:** `tools/turn_profile.py` puts the game's chest and arm angles through a turn into the same camera frame, for the same τ steps. v17 matches Kelly's profile within about 20° at every step from −0.6 to +0.6 s, and the front arm rises above level at +0.2 to +0.3 s as his does.
 
+## Motion over the water, and the body leading the board (v18)
+
+Luke's notes on v17: the surfer seemed to go from moving forwards over the water to moving backwards, especially in the barrel stall and the re-entry. The stall also looked to be in the wrong place. And the torso didn't twist as much as Kelly's.
+
+**What was wrong:**
+1. **The water was stuck to the wave.** The scene is drawn in the wave's frame: the wave mesh stands still and the surfer moves relative to the curl. But the water's surface texture was fixed to the wave too. In reality the wave peels along the beach through water that stays put. So whenever the surfer slowed relative to the wave, he appeared to slide backwards over the water.
+2. **The board could slide backwards.** v17 swung the board round at the lip (`spin`) without the board then travelling the way it pointed. For ~0.5 s it moved tail-first.
+3. **Barrel stall:** before the barrel, the path rose to the top of the bottom turn and fell back with almost no speed along the wave. The board's direction comes from its velocity, so it swung to point at the beach, at about 1 m/s.
+
+**What the footage shows:**
+- **Method:** I measured how fast Kelly moves over the water, in the 0.1 s frames of the 22 turns. For each pair of frames 0.2 s apart, the code found a patch of water beside him and below his feet. It used patch matching (sum of absolute differences, ±40 px at 480×270) to find how far the water moved in the picture, which is the camera's pan. It took his own movement in the picture, measured at the midpoint between hips and shoulders, and subtracted the pan. The result was turned into metres using his trunk length (0.5 m). Patches with more than 15% whitewater, poor matches, and pairs across a camera cut were dropped.
+- **Result:** this is noisy, with only 2–13 usable pairs per 0.1 s step. The median movement along the wave goes from moving down the line (about −4 m/s at τ −0.8) to roughly 0 at the lip, then +1 to +3 m/s **back towards the breaking part** from τ +0.1 to +0.8. He stays slow (under about 3 m/s along the wave) through the whole turn.
+- **Board direction:** together with the board directions from the 0.1 s analysis (the nose points back at the breaking part from τ +0.1 to +0.5), this says the board really does travel back towards the breaking part after the turn, nose first. Because the wave peels at about 6 m/s, that carries him 3–5 m back into the foam, which matches the footage (he lands in the whitewater).
+
+**What changed in v18:**
+- **Water texture:** the ripples, flow lines and old foam now stream through the wave's frame at the peel speed (6 m/s), towards the breaking part. Only the whitewater itself stays with the wave.
+- **Board direction:** this again comes only from the direction of travel, so it can't slide tail-first. It's averaged over the surrounding ~0.4 s, weighted by speed, so the pivot at the lip is spread out.
+- **Top turn and re-entry paths:** rebuilt so the board rotates the way Kelly's does: down the line, then facing the beach, then back towards the breaking part. The peak of the turn comes just before the board stops moving down the line. Then the surfer moves back towards the breaking part at about 7 m/s relative to the wave (about +1 m/s over the water) while coming down the face. Then he races out.
+  - **Where the turn happens:** the turn now happens 1.6–2.2 m ahead of the breaking part, since the turn carries him back into it. Top turns are 3–4.6 m ahead.
+- **Front of the whitewater:** a low bore that builds up behind, so the surfer landing in it stays visible.
+- **Barrel:** the surfer stalls high on the face with the nose still down the line, settles under the lip, and races out. When falling back relative to the wave, the run-in to any move is now limited to 3 m/s. The board always keeps moving forward over the water at 3 m/s or more, except at the lip of a turn.
+- **Check (`tools/motion_check.py`):** over a whole ride on both waves, the board's nose is never more than 60° off its direction of travel. Speed over the water drops below 2.5 m/s only at the lip of top turns and re-entries.
+
+**Torso twist:**
+- **Twist between shoulders and hips:** measured from the footage (shoulder line against hip line, from the side), Kelly's twist goes from −17° before the turn to +20° after it. The game's already matched or exceeded that.
+- **Body against board:** what was missing was his whole upper body turning **ahead of the board**. In the frames at τ −0.2 to 0 (for example 15.6–15.8, 103.8–104.0, 136.9–137.1 s), his chest and hips face the beach while the board still points down the line.
+- **Fix:** the trunk (hips 80%, shoulders, arms and head 100%) now turns towards where the board will point 0.2 s later, by up to 45°. The feet stay planted and the knees adapt. The head turns 1.2× as far.
+- **Result:** with this, the game's chest direction at τ −0.2/−0.1 is 112°/92°, against Kelly's 74°/55°; it was 145°/132° before.
+
 ## Where on the wave each move happens (v12)
 
 - **Measurement:** for each tracked frame, the code scanned from Kelly's feet towards the breaking part of the wave (to the right of the picture) for the first column that is more than 35% whitewater. Whitewater means pixels with all colour channels above 175 and little colour difference between them, sampled from hip height down to the feet. Image distance was turned into metres using his leg length.
