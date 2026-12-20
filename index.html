@@ -222,6 +222,27 @@ const CAPTURED = {
   pumpUp:  {t:10.5,  nose:[-0.58,1.08,0.35], earM:[-0.5,1.14,0.35], lSh:[-0.31,1.04,0.38], rSh:[-0.46,1.03,0.03], lEl:[-0.19,0.84,0.54], rEl:[-0.53,0.75,0],   lWr:[-0.33,0.62,0.47], rWr:[-0.76,0.64,0.07], lHip:[0.06,0.79,0.28],  rHip:[0,0.74,0.06],     lKn:[-0.12,0.4,0.17],  rKn:[0.01,0.31,-0.04]},
 };
 // Feet: front foot angled ~35° towards the nose, back foot ~12°, not square across the board
+// Where the eyes look in each position (board frame: -X down the line towards the nose, -Z up the wave face, +Y up).
+// The tracker can't see Kelly's face from the beach (he faces away), so the head is set from the coaching:
+// down the line when riding, up at the lip in the bottom turn, back down the face at the top, at the exit in the tube.
+const LOOK = {trim: [-1, -.05, -.3], tall: [-1, -.05, -.25], ride: [-1, -.1, -.3], drop: [-1, -.12, -.3], bottom: [-.55, .45, -.75],
+  project: [-.45, .35, -.85], snap: [-.6, -.35, .55], top: [-.7, -.3, .45], carve: [-.1, -.25, .95], land: [-.95, -.2, -.15],
+  exit: [-1, -.1, -.2], pumpUp: [-1, 0, -.3]};
+// Head on a healthy neck: neck stays near the spine line but the head is held upright, the turn is limited to ~75° past
+// the chest, and the eyes stay within a natural range of the horizon
+function placeHead(p, look) {
+  const up = V(0, 1, 0), spine = p.shM.clone().sub(p.hipM).normalize();
+  const neck = spine.clone().multiplyScalar(.35).add(up.clone().multiplyScalar(.65)).normalize(); // upright head, even in a crouch
+  const across = p.rSh.clone().sub(p.lSh).normalize();
+  const chest = spine.clone().cross(across).normalize(); chest.y = 0; chest.normalize();
+  let L = V(...look); const pitch = CL(Math.atan2(L.y, Math.hypot(L.x, L.z)), -.5, .5); L.y = 0; L.normalize();
+  const yaw = Math.atan2(chest.clone().cross(L).y, chest.dot(L)), lim = 1.3;
+  if (Math.abs(yaw) > lim) L = chest.clone().applyAxisAngle(up, Math.sign(yaw) * lim);
+  const face = L.multiplyScalar(Math.cos(pitch)).add(V(0, Math.sin(pitch) - .3, 0)).normalize(); // nose sits a little below the ear line
+  p.earM = p.shM.clone().addScaledVector(neck, LEN.torso * .42);
+  p.nose = p.earM.clone().addScaledVector(face, .1);
+  return p;
+}
 const STANCE = .6, FEET = {lAn: [-STANCE / 2, LEN.ank, 0], rAn: [STANCE / 2, LEN.ank, 0], lToe: [-STANCE / 2 - .1, .03, -.15], rToe: [STANCE / 2 - .04, .03, -.18]};
 const UPPER = ['nose', 'earM', 'lSh', 'rSh', 'lEl', 'rEl', 'lWr', 'rWr', 'lHip', 'rHip'];
 // Centre the body over the board (keeps the measured shape and lean, drops the camera's depth error), feet pinned
@@ -234,7 +255,7 @@ for (const n in CAPTURED) {
   SHAPE[n] = p;
 }
 // Build a full pose (Vector3s) from a shape: feet on the board, knees re-solved to keep the legs their length
-function fromShape(s) {
+function fromShape(s, look) {
   const p = {};
   for (const k of UPPER) p[k] = s[k].clone();
   for (const k in FEET) p[k] = V(...FEET[k]);
@@ -242,7 +263,8 @@ function fromShape(s) {
   if (top > 0) for (const k of UPPER) p[k].y -= top; // a leg can't reach: sink the body a little
   // Knees as a surfer bends them: front knee towards the nose, back knee pinched in towards the front foot (the camera reads knee depth poorly)
   p.lKn = ik(p.lHip, p.lAn, LEN.thigh, LEN.shin, V(-.8, .3, -.35)); p.rKn = ik(p.rHip, p.rAn, LEN.thigh, LEN.shin, V(-.7, .45, -.5));
-  return ground(addMid(p));
+  addMid(p); if (look) placeHead(p, look);
+  return ground(p);
 }
 // Key moments you are scored on: where on the wave they happen, and what the body does
 const KEYS = {
@@ -873,10 +895,9 @@ function ghostPose() {
   const m = (o, a, b) => o[a].map((v, i) => (v + o[b][i]) / 2), shM = m(s, 'lSh', 'rSh');
   const rel = (o, k, base) => o[k].map((v, i) => v - base[i]);
   for (const side of ['l', 'r']) for (const k of ['El', 'Wr']) s[side + k] = rel(sa, side + k, sa[side + 'Sh']).map((v, i) => v + s[side + 'Sh'][i]);
-  const shMh = m(sh, 'lSh', 'rSh');
-  for (const k of ['nose', 'earM']) s[k] = rel(sh, k, shMh).map((v, i) => v + shM[i]);
+  const look = at(T + .25, kk => ({v: LOOK[SHAPE_OF[kk.pose]]})).v; // the head turns first
   const o = {}; for (const k in s) o[k] = V(...s[k]);
-  const p = fromShape(o);
+  const p = fromShape(o, look);
   return goofy ? mirror(p) : p;
 }
 
