@@ -25,7 +25,7 @@ const opts = d => ({baseOptions: {modelAssetPath: MODEL, delegate: d}, runningMo
 try { lm = await vision.PoseLandmarker.createFromOptions(fs, opts('GPU')); } catch { lm = await vision.PoseLandmarker.createFromOptions(fs, opts('CPU')); }
 st.textContent = 'Ready';
 window.ready = true;
-if (window.opener) window.opener.postMessage({type: 'ready'}, '*');
+for (const w of [window.opener, window.parent]) if (w && w !== window) w.postMessage({type: 'ready'}, '*');
 
 // Detect on the whole frame, then again on a 2x crop around the person for a sharper read
 function detect(img, crop) {
@@ -72,7 +72,7 @@ window.addEventListener('message', async e => {
   }
   sg.fillStyle = res ? '#ff0' : '#f44'; sg.font = 'bold 13px sans-serif'; sg.fillText(d.t.toFixed(1) + 's' + (res ? '' : ' none'), x + 4, y + 15);
   st.textContent = window.results.length + ' frames';
-  e.source && e.source.postMessage({type: 'done', t: d.t}, '*');
+  e.source && e.source.postMessage({type: 'done', t: d.t, res: window.results[i]}, '*');
 });
 }
 </script>
