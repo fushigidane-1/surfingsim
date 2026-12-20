@@ -1,0 +1,150 @@
+# How Kelly Slater's surfing was measured
+
+This file records how the body positions, wave positions and wave shapes in the game were measured from real footage, so the analysis can be repeated, checked or extended.
+
+## Source
+
+- **Video:** "Kelly Slater | Surfing at Snapper Rocks, Australia." by Dan Scott, YouTube, `https://www.youtube.com/watch?v=rXczo_g_YgA`. It is 171 s of 1080p footage, filmed mostly from the beach with a long lens, with some close-ups and a short clip filmed from the water.
+- **Surfer:** Kelly Slater rides regular foot (left foot forward). Snapper is a right-hander, so he surfs frontside. From the beach he mostly travels to the left of the picture, with the breaking part of the wave to his right.
+- **Wave photos:** the barrel lip was checked against Wikimedia Commons photos of barrelling waves (search "barrel wave surfing tube"), especially the ones looking into the tube from down the line.
+
+## Tools
+
+| Part | What it does |
+|---|---|
+| `poselab.html` (in this repo, served by GitHub Pages) | Loads Google MediaPipe Tasks Vision 0.10.14 `PoseLandmarker` with the **heavy** model. It receives a video frame by `postMessage`, runs the tracker on the full frame and then again on a 2× crop around the person, and sends back the 33 landmarks. |
+| The browser tab with the YouTube video | Holds the video. A small helper script seeks the `<video>` element, draws the frame to a canvas and sends it to the lab. |
+
+Why it's set up this way: YouTube's security policy blocks loading MediaPipe into the YouTube page itself, and pop-up windows are blocked. So `poselab.html` runs in an `<iframe>` inside the YouTube tab, and frames go across by `postMessage`.
+
+Each frame result is stored as `poses[t] = {t, ok, img, world}`:
+- `img`: the 33 landmarks in video pixels (1920×1080), each `[x, y, visibility]`.
+- `world`: the same landmarks in metres, centred on the hips, in the tracker's own camera-aligned frame. The tracker's y points down and its z points away from the camera. Everything below flips both: x stays, up = −y, towards the camera = −z.
+
+Landmark numbers used: nose 0, ears 7/8, shoulders 11/12, elbows 13/14, wrists 15/16, hips 23/24, knees 25/26, ankles 27/28. Odd numbers are the subject's **left**.
+
+## Step 1: Sample the whole video
+
+- **Every 0.5 s from 8 s to 170 s,** 325 frames in all. The first passes used 0.5 s near the moves being studied and 1 s elsewhere; the gaps were filled later.
+- **Tracked:** the tracker found a person in 277 frames.
+
+## Step 2: Label every frame by eye
+
+- **Contact sheets:** I made sheets of 24 frames, each cropped to a square around the tracked hips (half the frame height), with the time printed on it.
+- **Labels:** I looked at every sheet and gave each frame one label.
+
+| Label | Meaning | Frames |
+|---|---|---|
+| T | Trim or pumping along the face, including riding tall in the foam | 88 |
+| B | Bottom turn: from the crouch at the bottom to driving back up the face | 45 |
+| S | Top turn or snap at the lip | 47 |
+| L | Landing or riding out of a turn, compressed, often in the foam | 61 |
+| C | Cutback, carving back towards the foam (127–129.5 s) | 6 |
+| BR | Barrel, partly hidden by the lip (95, 96 s) | 2 |
+| F | Filmed from the water in front (158.5–164.5 s); left out because the camera is on a different side | 13 |
+| X | Not Kelly, or not surfing: a bystander on the rocks (110.5–112.5 s), other surfers (62, 62.5, 124, 124.5, 126, 131 s), paddling (81.5, 82 s), or nobody visible (36.5, 95.5 s) | 15 |
+
+The exact frame lists for each label are in the code that builds the poses (`CAPTURED` in the game file, `frames:` on each entry).
+
+**Lesson:** in earlier versions, the bystander frames at 110.5–112.5 s were mixed into "whole video" statistics. Always label before averaging.
+
+## Step 3: Put each frame into the board's frame
+
+The camera sees Kelly from many angles: back to the camera on the face, chest to the camera at the top of a turn. A position measured in the camera's frame therefore mixes his body shape with which way the board happens to point. In v6–v14, each move was copied from one frame in the camera's frame, and that is what produced the weird top turn arms in v14.
+
+So every frame is turned into the **board's frame**, worked out from his ankles:
+- **Origin:** halfway between the ankles.
+- **Nose direction:** from the right (back) ankle to the left (front) ankle, flattened to horizontal.
+- **Axes:**
+  - **+X** points to the back foot, so the nose is −X.
+  - **+Y** is up.
+  - **+Z** is his heel side, so he faces −Z, which is up the wave face when riding normally.
+- **Scale:** every frame is scaled so that Kelly's leg length (hip to knee to ankle, average of both legs) equals the avatar's (0.87 m). Then the ankle height (0.08 m) is added so +Y is measured from the soles.
+- **Frames left out:**
+  - Frames where any hip, knee or ankle has visibility under 0.5 can't define the board, so they're dropped. For top turns and snaps the limit is 0.3, and for cutbacks 0.2; those moves have few frames, and the feet are often in spray.
+  - Frames where the ankles end up closer than 0.35 m apart (after scaling) are also dropped. That happens when the camera looks along the board, so one ankle hides behind the other and the nose direction is guesswork. Examples are 91 and 107 s, the two deepest bottom turns, which came out as leaning "90° towards the heels" when the picture plainly shows him leaning towards the nose.
+  - Frames where the hips come out lower than 0.3 m are dropped as failed fits (for example 11.5 s).
+
+**Limitations:**
+- **Depth:** one camera judges depth poorly, so the nose direction from the ankles is only roughly right. Averaging many frames helps.
+- **Rail tilt:** the ankles show the board's direction but not how far it's tipped on its rail. In bottom turns, landings and cutbacks, the board is well over on its rail, so the upper body's lean towards the toes or heels includes that tilt. The game tilts the rider with the board separately. To avoid counting the tilt twice, the toe-to-heel offset of the head, shoulders and arms from the hips is reduced: to 60% for the drop and 50% for the bottom turn, landing and cutback.
+- **Head:** from the beach the tracker can't see his face (he usually faces away), so head and eye direction are not taken from it. They are set by `placeHead()` from coaching, limited to a neck that can't break (see v9).
+
+## Step 4: Group frames by move and take medians
+
+- **Groups:** labelled frames are grouped by the pose the game needs. The thresholds use knee angle, the angle at the knee between thigh and shin (180° = straight).
+
+| Game pose | Frames used (usable after the filters) |
+|---|---|
+| `trim` | all T (31) |
+| `tall`, `pumpUp` | T with knees at least 155° (12) |
+| `ride`, `exit` | T with knees under 148° (14) |
+| `drop` | all B (7) |
+| `bottom` | B with knees at or below the B median, 119° (4: 65.5, 74.5, 85.5, 132 s) |
+| `project` | B with knees above that (3: 18.5, 26.5, 139.5 s) |
+| `top` | S frames that are top turns, picked by eye from 42, 58.5, 88, 92, 100.5, 104, 116.5, 123, 133, 137, 140 s (5 usable: 42, 88, 100.5, 137, 140 s) |
+| `snap` | S frames that are snaps or re-entries, picked by eye (6 usable: 8, 30.5, 54.5, 65, 108.5, 143.5 s) |
+| `land` | all L (10) |
+| `carve` (cutback) | C (2 usable: 127.5, 128.5 s) |
+
+The exact frame list behind each pose is in its `frames:` field in `CAPTURED`.
+
+- **Medians:** for each pose, each joint's position is the **median** of that joint across the group's frames, taken separately for x, y and z. Medians ignore the odd frame where the tracker gets an arm badly wrong.
+- **Corrections after the medians** (each is noted on its `CAPTURED` entry):
+  - **Rail tilt:** for `drop`, `land` and `carve`, the toe-to-heel offset of the head, shoulders and arms from the hips is halved, so the game doesn't count the board's tilt twice (see Step 3).
+  - **Top turn hip height:** `top` is lifted 0.15 m. At the top the board is pitched up, so his hips measure low relative to his ankles (0.47 of leg length). All S frames have a median of 0.62, and the lift brings `top` to 0.64.
+  - **Bottom turn lean:** in `bottom`, the trunk is turned to lean 50° towards the nose. The usable bottom turns measure about 34°. The two deepest ones (91 and 107 s) can't be put in the board frame, but their lean from upright doesn't depend on it and is 76–83°. 50° sits between them. In v11, Luke found 70°+ too bent over in the game.
+  - **Lean limit:** to allow that lean, the lean limit in `anatomical()` now allows up to 20° more bent than typical for the hip height, instead of 8°.
+
+## Step 5: Fit the measured pose onto the avatar
+
+`SHAPE` in the game turns each measured pose into the avatar's pose:
+1. **Hips:** they are centred over the board (side to side within ±0.12 m, front to back to 25% of the measured offset). This removes the remaining depth error but keeps his shape.
+2. **Trunk limits (`anatomical()`):** hip turn −20° to 65°, hip tilt ±12°, twist between hips and shoulders −35° to 45°, shoulder tilt ±25°. The arms turn with the shoulders.
+3. **Trunk lean:** this follows how low the hips are, as Kelly's does (from v11): about 46° from upright in a deep crouch (hips at 0.64 of leg length), 33° at medium height (0.77), and 22° standing tall (0.92). It may be 10° more upright or 8° more bent than that.
+4. **Feet and knees:** the feet are pinned on the board at a 0.6 m stance, with the front foot turned about 35° and the back foot about 12°. The knees are re-solved to keep the legs the right length, with the front knee towards the nose and the back knee pinched in.
+5. **Segment directions:** every body segment keeps Kelly's measured direction but takes the avatar's length.
+
+## Step 6: Check against the footage
+
+- **Same measurements on the game:** `window.__shapes()` (game file) and `__feat` (`tools/feat.js`) compute the same measurements on the game's poses as on the footage. These are: knee angle, hip height as a fraction of leg length, trunk lean, which way the shoulders and hips point relative to the board, shoulder tilt, each hand relative to its shoulder, and stance width. Compare them with the table below.
+- **By eye:** render each pose in the free camera next to footage frames from its group.
+
+### Kelly's medians by move, compared with the game (v16)
+
+Per-frame numbers for every frame are in `data/kelly_snapper_frames.csv`. These are the label, whether the legs are visible, whether the board frame worked, knee angle, hip height, trunk lean, which way the shoulders and hips point, and stance.
+
+Knee angle: 180° = straight. Hip height: hips above the soles as a fraction of leg length. Lean: trunk angle from upright.
+
+| Pose | Kelly: hip height | Game v15 | Game v16 | Kelly: lean | Game v15 | Game v16 |
+|---|---|---|---|---|---|---|
+| Trim | 0.88 | 0.78 | 0.88 | 27° | 41° | 27° |
+| Bottom turn | 0.69 | 0.50 | 0.69 | 34–83° | 36° | 50° |
+| Top turn | 0.62 (all S) | 0.43 | 0.64 | 31° | 36° | 36° |
+| Landing | 0.60 | 0.72 | 0.60 | 36° | 46° | 36° |
+
+The biggest change: v15 had the expert crouched much too low everywhere (knees about 115° in trim against Kelly's about 145°), with hips turned to the limit (65°) against Kelly's 33°.
+
+Knee angles in the game come out about 10° more bent than Kelly's at the same hip height. The game uses a fixed 0.6 m stance, a little wider than Kelly's measured median (about 0.57 m scaled), and the tracker tends to read legs straighter than they are.
+
+## Where on the wave each move happens (v12)
+
+- **Measurement:** for each tracked frame, the code scanned from Kelly's feet towards the breaking part of the wave (to the right of the picture) for the first column that is more than 35% whitewater. Whitewater means pixels with all colour channels above 175 and little colour difference between them, sampled from hip height down to the feet. Image distance was turned into metres using his leg length.
+- **Results:** bottom turns happen 0–0.5 m ahead of the whitewater (median 0.3 m), snaps and lip hits 0.2–1.5 m ahead (median 0.9 m), and riding 0.1–1.3 m ahead (median 0.5 m).
+- **Caveats:** spray from his own turns counts as whitewater, and frames with no whitewater in shot are dropped, so these distances lean short.
+- **In the game:** distances are measured from the front of the breaking section. That is the start of the foam on a crumbling wave and where the lip starts to fall on a barrelling one (`EDGE`, `SPOT` in the game file).
+
+## Wave shape (v8, v13)
+
+- **Barrelling vs crumbling:** barrelling and crumbling waves are built from different cross-sections. Barrelling waves have a steeper face and a lip that throws. Crumbling waves have a lip that spills down the face.
+- **Barrel lip (v13, from photos looking into the tube):**
+  - The lip leaves the crest in one round curve and comes down to the flat water in front of the face, making a round-to-oval tube.
+  - As the lip throws, it grows along that same curve, so its tip stays outside the tube.
+  - The foam pile sits at the back of the tube.
+
+## Repeating the analysis
+
+1. Open the YouTube video in a browser tab and add an `<iframe>` with `poselab.html` to the page.
+2. For each time, seek the video, draw the frame to a canvas, and `postMessage({type:'frame', t, url: canvas.toDataURL('image/jpeg', .92)})` to the iframe. Wait for its `{type:'done', t, res}` reply and store it.
+3. Make contact sheets, label the frames, and run the board-frame and median steps above. The code for steps 3–4 is `tools/board_frame.js`.
+4. Paste the resulting entries into `CAPTURED` in the game file, then check them with `tools/feat.js` and screenshots.

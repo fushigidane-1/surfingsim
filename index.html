@@ -66,7 +66,7 @@ body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v15</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v16</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -224,22 +224,24 @@ const POSE = {
 };
 for (const n in POSE) POSE[n] = {...POSE.trim, ...POSE[n]};
 // ---------- Kelly Slater's body positions, measured from footage ----------
-// Measured with the pose tracker on frames of "Kelly Slater | Surfing at Snapper Rocks" (Dan Scott, YouTube), then
-// rebuilt on this avatar: each segment keeps Kelly's measured angle; the feet are pinned to the board. Regular foot,
-// frame as filmed from the beach: +X towards his back foot, +Y up, -Z out to sea (the way he faces).
+// Measured with the pose tracker on every half second of "Kelly Slater | Surfing at Snapper Rocks" (Dan Scott, YouTube),
+// each frame labelled by move, put into the BOARD's frame (from his ankles) and scaled to this avatar's leg length,
+// then the median of every joint across all frames of that move. See ANALYSIS.md for the full method.
+// Frame: +X towards his back foot (the nose is -X), +Y up from the soles, +Z his heel side (he faces -Z). Regular foot.
+// "frames" lists the video times (s) each position is the median of.
 const CAPTURED = {
-  trim:    {t:135.5, nose:[-0.6,1.1,0.56],  earM:[-0.5,1.14,0.54], lSh:[-0.33,1.03,0.52], rSh:[-0.55,1.06,0.2], lEl:[-0.18,0.8,0.59],  rEl:[-0.66,0.8,0.17],  lWr:[-0.26,0.56,0.5],  rWr:[-0.86,0.63,0.23], lHip:[-0.02,0.77,0.28], rHip:[-0.14,0.74,0.07], lKn:[-0.18,0.37,0.17], rKn:[0.04,0.34,0.03]},
-  tall:    {t:134.5, nose:[-0.43,1.31,0.39], earM:[-0.34,1.32,0.42], lSh:[-0.27,1.12,0.43], rSh:[-0.1,1.35,0.18], lEl:[-0.31,0.84,0.51], rEl:[0.17,1.37,0.08],  lWr:[-0.4,0.63,0.37],  rWr:[0.33,1.3,-0.12], lHip:[-0.1,0.72,0.34],  rHip:[0.09,0.82,0.24],  lKn:[-0.33,0.36,0.24], rKn:[0.21,0.42,0.11]},
-  ride:    {t:44,    nose:[-0.56,1,0.7],    earM:[-0.47,1.03,0.68], lSh:[-0.3,0.93,0.66],  rSh:[-0.51,0.95,0.35], lEl:[-0.13,0.7,0.7],  rEl:[-0.54,0.66,0.29], lWr:[-0.11,0.45,0.61], rWr:[-0.71,0.46,0.35], lHip:[0,0.68,0.37],     rHip:[-0.12,0.66,0.17], lKn:[-0.2,0.3,0.29],   rKn:[-0.05,0.25,0.05]},
-  drop:    {t:47,    nose:[-0.72,0.83,0.5], earM:[-0.64,0.88,0.49], lSh:[-0.45,0.81,0.5],  rSh:[-0.63,0.74,0.17], lEl:[-0.21,0.66,0.54], rEl:[-0.52,0.48,0.13], lWr:[-0.16,0.41,0.44], rWr:[-0.61,0.23,0.18], lHip:[-0.04,0.64,0.28], rHip:[-0.15,0.58,0.08], lKn:[-0.21,0.24,0.35], rKn:[-0.1,0.15,0.02]},
-  bottom:  {t:132,   nose:[-0.6,1.05,0.08], earM:[-0.6,1.02,0.17], lSh:[-0.6,0.89,0.26],  rSh:[-0.24,1.01,0.25], lEl:[-0.77,0.7,0.4],  rEl:[-0.03,0.83,0.35], lWr:[-0.94,0.49,0.36], rWr:[0.03,0.57,0.3],  lHip:[-0.3,0.46,0.36],  rHip:[-0.1,0.57,0.43],  lKn:[-0.59,0.31,0.06], rKn:[0.19,0.39,0.15]},
-  project: {t:15,    nose:[0.41,1.45,0.05], earM:[0.42,1.4,0.14],  lSh:[0.27,1.17,0.14],  rSh:[0.64,1.22,0.09], lEl:[0,1.09,0.21],     rEl:[0.87,1.07,0.21],  lWr:[-0.26,1.04,0.16], rWr:[1.12,1.03,0.28], lHip:[0.17,0.73,0.05],  rHip:[0.4,0.72,0.12],   lKn:[-0.09,0.37,0.01], rKn:[0.53,0.31,0.2]},
-  snap:    {t:16,    nose:[0.79,1.17,0.39], earM:[0.71,1.15,0.43], lSh:[0.64,1.27,0.28],  rSh:[0.81,0.95,0.17], lEl:[0.89,1.41,0.31],  rEl:[0.83,0.79,0.41],  lWr:[1.13,1.54,0.32],  rWr:[0.96,0.83,0.64], lHip:[0.4,0.74,0.01],   rHip:[0.59,0.65,0.13],  lKn:[0.1,0.42,-0.02],  rKn:[0.56,0.23,0.26]},
-  top:     {t:48.5,  nose:[0.89,0.89,0.36], earM:[0.87,0.89,0.27], lSh:[1.02,0.78,0.13],  rSh:[0.74,0.97,-0.02], lEl:[1.29,0.65,0.13], rEl:[0.58,0.84,-0.22], lWr:[1.48,0.47,0.07],  rWr:[0.5,0.66,-0.42], lHip:[0.73,0.38,-0.05], rHip:[0.55,0.53,-0.11], lKn:[0.32,0.23,-0.01], rKn:[0.13,0.39,-0.08]},
-  carve:   {t:133,   nose:[0.57,0.71,0.86], earM:[0.63,0.73,0.78], lSh:[0.8,0.62,0.64],   rSh:[0.55,0.87,0.5],  lEl:[1.02,0.44,0.58],  rEl:[0.34,0.83,0.3],   lWr:[1.14,0.22,0.47],  rWr:[0.16,0.71,0.15], lHip:[0.54,0.31,0.31],  rHip:[0.38,0.48,0.26],  lKn:[0.15,0.16,0.18],  rKn:[0.03,0.33,0.04]},
-  land:    {t:134,   nose:[-1,1.01,0.25],   earM:[-0.92,1.08,0.27], lSh:[-0.79,0.9,0.35],  rSh:[-0.74,1.04,0],  lEl:[-0.65,0.68,0.49], rEl:[-0.51,0.86,-0.02], lWr:[-0.62,0.43,0.4],  rWr:[-0.42,0.61,-0.05], lHip:[-0.39,0.66,0.37], rHip:[-0.3,0.76,0.18], lKn:[-0.35,0.22,0.36], rKn:[-0.05,0.41,0.09]},
-  exit:    {t:51,    nose:[-0.5,1.02,0.54], earM:[-0.41,1.05,0.56], lSh:[-0.3,0.88,0.58],  rSh:[-0.29,1.04,0.24], lEl:[-0.19,0.62,0.66], rEl:[-0.18,0.84,0.07], lWr:[-0.19,0.38,0.53], rWr:[-0.36,0.71,-0.08], lHip:[0.05,0.55,0.44], rHip:[0.06,0.68,0.23], lKn:[-0.24,0.23,0.36], rKn:[-0.01,0.29,0.03]},
-  pumpUp:  {t:10.5,  nose:[-0.58,1.08,0.35], earM:[-0.5,1.14,0.35], lSh:[-0.31,1.04,0.38], rSh:[-0.46,1.03,0.03], lEl:[-0.19,0.84,0.54], rEl:[-0.53,0.75,0],   lWr:[-0.33,0.62,0.47], rWr:[-0.76,0.64,0.07], lHip:[0.06,0.79,0.28],  rHip:[0,0.74,0.06],     lKn:[-0.12,0.4,0.17],  rKn:[0.01,0.31,-0.04]},
+  trim    : {from:'trim', frames:'22 23.5 24 25 26 41 51 51.5 58 71 71.5 72.5 73 78 83.5 84.5 86 103 106.5 134.5 135 135.5 138.5 145 149.5 151.5 152 153.5 154 154.5 155', nose:[-0.62,1.35,0.04], earM:[-0.46,1.39,0.14], lSh:[-0.44,1.22,0.24], rSh:[-0.22,1.41,-0.11], lEl:[-0.48,1.02,0.33], rEl:[-0.11,1.24,-0.15], lWr:[-0.52,0.76,0.17], rWr:[-0.13,1.12,-0.31], lHip:[-0.18,0.82,0.21], rHip:[-0.05,0.87,0.11], lKn:[-0.37,0.45,0.07], rKn:[0.03,0.5,0.05]},
+  tall    : {from:'tall', frames:'22 23.5 41 58 73 134.5 145 149.5 152 154 154.5 155', nose:[-0.47,1.43,0.08], earM:[-0.31,1.45,0.2], lSh:[-0.34,1.3,0.27], rSh:[-0.06,1.48,0.06], lEl:[-0.44,1.13,0.32], rEl:[0.14,1.3,0.02], lWr:[-0.53,0.93,0.19], rWr:[0.08,1.28,-0.13], lHip:[-0.13,0.84,0.18], rHip:[0.05,0.92,0.16], lKn:[-0.3,0.45,0.07], rKn:[0.14,0.53,0.08]},
+  ride    : {from:'ride', frames:'24 26 51 51.5 71 72.5 78 86 106.5 135 135.5 138.5 151.5 153.5', nose:[-0.64,1.24,0.02], earM:[-0.5,1.29,0.1], lSh:[-0.48,1.13,0.22], rSh:[-0.29,1.32,-0.16], lEl:[-0.52,0.94,0.34], rEl:[-0.2,1.04,-0.25], lWr:[-0.54,0.7,0.16], rWr:[-0.38,0.9,-0.38], lHip:[-0.19,0.79,0.21], rHip:[-0.06,0.81,0.1], lKn:[-0.4,0.44,0.06], rKn:[-0.08,0.46,-0.03]},
+  drop    : {from:'drop', frames:'18.5 26.5 65.5 74.5 85.5 132 139.5', /* toe-heel lean of upper body halved (rail tilt) */ nose:[-0.53,1.14,0.2], earM:[-0.36,1.2,0.2], lSh:[-0.46,1.05,0.28], rSh:[-0.08,1.17,0.14], lEl:[-0.6,0.81,0.31], rEl:[0.22,0.81,0.07], lWr:[-0.64,0.6,0.31], rWr:[0.05,0.53,0.03], lHip:[-0.12,0.7,0.29], rHip:[0.09,0.75,0.18], lKn:[-0.43,0.38,0.07], rKn:[0.14,0.45,-0.02]},
+  bottom  : {from:'bottom', frames:'65.5 74.5 85.5 132', /* trunk turned to a 50 deg lean towards the nose: the deepest bottom turns (91, 107 s) lean 76-83 deg but are seen end-on so the board frame can't use them; the other bottom turns lean 18-57 deg */ nose:[-0.79,0.87,0.09], earM:[-0.67,1,0.1], lSh:[-0.58,0.91,0.3], rSh:[-0.44,1,-0.06], lEl:[-0.55,0.7,0.51], rEl:[-0.32,0.71,-0.16], lWr:[-0.46,0.44,0.54], rWr:[-0.34,0.4,-0.17], lHip:[-0.29,0.65,0.28], rHip:[-0.09,0.71,0.11], lKn:[-0.45,0.34,-0.03], rKn:[-0.07,0.46,-0.07]},
+  project : {from:'project', frames:'18.5 26.5 139.5', nose:[-0.19,1.17,0.18], earM:[-0.1,1.23,0.24], lSh:[-0.3,1.05,0.33], rSh:[0.27,1.27,0.05], lEl:[-0.61,0.81,0.38], rEl:[0.55,1.15,0.02], lWr:[-0.75,0.6,0.16], rWr:[0.34,1.03,-0.16], lHip:[-0.01,0.71,0.34], rHip:[0.29,0.75,0.29], lKn:[-0.24,0.51,0.11], rKn:[0.2,0.42,0.1]},
+  top     : {from:'top', frames:'42 88 100.5 137 140', /* lifted 0.15 m: the board is pitched up at the top, which drops the hips relative to the ankles in the measurement; S frames median hip height is 0.62 of leg length */ nose:[-0.67,1.1,0.65], earM:[-0.55,1.11,0.68], lSh:[-0.4,0.98,0.85], rSh:[-0.25,1.19,0.48], lEl:[-0.43,0.93,1.03], rEl:[-0.24,1.09,0.37], lWr:[-0.35,0.89,1.17], rWr:[-0.49,1.02,0.27], lHip:[-0.12,0.59,0.61], rHip:[-0.05,0.68,0.46], lKn:[-0.28,0.25,0.31], rKn:[0.01,0.43,0.14]},
+  snap    : {from:'snap', frames:'8 30.5 54.5 65 108.5 143.5', nose:[-0.57,1.21,-0.01], earM:[-0.48,1.21,0.07], lSh:[-0.54,1.18,0.08], rSh:[-0.29,1.25,0.11], lEl:[-0.62,1.31,0.03], rEl:[-0.25,0.99,0], lWr:[-0.68,1.41,0.06], rWr:[-0.26,0.95,-0.14], lHip:[-0.31,0.7,0.08], rHip:[-0.14,0.76,0.07], lKn:[-0.32,0.3,-0.02], rKn:[0.04,0.49,0.02]},
+  land    : {from:'land', frames:'31 42.5 44 98 102 104.5 123.5 130.5 137.5 144', /* toe-heel lean of upper body halved (rail tilt) */ nose:[-0.33,0.98,-0.39], earM:[-0.35,1.04,-0.33], lSh:[-0.49,1,-0.2], rSh:[-0.11,0.99,-0.23], lEl:[-0.71,0.86,-0.14], rEl:[0.09,0.77,-0.24], lWr:[-0.69,0.72,-0.17], rWr:[0.34,0.56,-0.31], lHip:[-0.21,0.6,-0.02], rHip:[-0.08,0.6,-0.17], lKn:[-0.45,0.37,-0.21], rKn:[0.02,0.36,-0.19]},
+  carve   : {from:'carve', frames:'127.5 128.5', /* toe-heel lean of upper body halved (rail tilt) */ nose:[-0.42,0.99,-0.54], earM:[-0.39,1.05,-0.5], lSh:[-0.53,0.93,-0.4], rSh:[-0.31,1.08,-0.43], lEl:[-0.69,0.83,-0.39], rEl:[-0.35,0.92,-0.48], lWr:[-0.86,0.75,-0.39], rWr:[-0.5,0.83,-0.53], lHip:[-0.27,0.6,-0.23], rHip:[-0.04,0.69,-0.3], lKn:[-0.31,0.23,-0.29], rKn:[0.18,0.46,-0.41]},
+  exit    : {from:'ride', frames:'24 26 51 51.5 71 72.5 78 86 106.5 135 135.5 138.5 151.5 153.5', nose:[-0.64,1.24,0.02], earM:[-0.5,1.29,0.1], lSh:[-0.48,1.13,0.22], rSh:[-0.29,1.32,-0.16], lEl:[-0.52,0.94,0.34], rEl:[-0.2,1.04,-0.25], lWr:[-0.54,0.7,0.16], rWr:[-0.38,0.9,-0.38], lHip:[-0.19,0.79,0.21], rHip:[-0.06,0.81,0.1], lKn:[-0.4,0.44,0.06], rKn:[-0.08,0.46,-0.03]},
+  pumpUp  : {from:'tall', frames:'22 23.5 41 58 73 134.5 145 149.5 152 154 154.5 155', nose:[-0.47,1.43,0.08], earM:[-0.31,1.45,0.2], lSh:[-0.34,1.3,0.27], rSh:[-0.06,1.48,0.06], lEl:[-0.44,1.13,0.32], rEl:[0.14,1.3,0.02], lWr:[-0.53,0.93,0.19], rWr:[0.08,1.28,-0.13], lHip:[-0.13,0.84,0.18], rHip:[0.05,0.92,0.16], lKn:[-0.3,0.45,0.07], rKn:[0.14,0.53,0.08]},
 };
 // Feet: front foot angled ~35° towards the nose, back foot ~12°, not square across the board
 // Where the eyes look in each position (board frame: -X down the line towards the nose, -Z up the wave face, +Y up).
@@ -283,7 +285,7 @@ function anatomical(p) {
   let sp = shM0.clone().sub(hipM).normalize(); const lean = Math.acos(CL(sp.y, -1, 1)) / DEG;
   const hipH = (hipM.y - LEN.ank) / (LEN.thigh + LEN.shin);
   const typ = hipH < .77 ? 46 + (33 - 46) * CL((hipH - .64) / .13, 0, 1) : 33 + (22 - 33) * CL((hipH - .77) / .15, 0, 1);
-  const want = CL(lean, typ - 10, typ + 8);
+  const want = CL(lean, typ - 10, typ + 20); // up to 20° more bent: the deepest bottom turns lean ~60°
   if (want !== lean) { const h = V(sp.x, 0, sp.z); if (h.lengthSq() < 1e-6) h.set(-1, 0, 0); h.normalize(); sp = h.multiplyScalar(Math.sin(want * DEG)).add(V(0, Math.cos(want * DEG), 0)); }
   const q = new THREE.Quaternion().setFromUnitVectors(sh0, shD); // arms turn with the corrected shoulders
   const o = {lKn: p.lKn, rKn: p.rKn, nose: p.nose, earM: p.earM};
@@ -305,20 +307,7 @@ for (const n in CAPTURED) {
   for (const k of [...UPPER, 'lKn', 'rKn']) p[k] = V(c[k][0] + dx, c[k][1], c[k][2] + dz);
   SHAPE[n] = anatomical(p);
 }
-// Top turn arms. The 48.5 s frame caught Kelly mid-snap, and at the top he has turned to face the beach, which the
-// filmed frame can't express. So the arms are set relative to the board instead, from the median of his top turns at
-// 92, 123, 133 and 137 s (measured against his ankles): front arm long and low, hand down by the knee, a little out
-// and back; back arm reaching forward across the chest at shoulder height with a soft elbow.
-// Board frame here: nose towards -X, up +Y, his front side +Z.
-{
-  const t = SHAPE.top, armTo = (sh, el, wr, to, bend) => {
-    const d = to.clone().normalize(), e = d.clone().add(V(0, -bend, 0)).normalize();
-    t[el] = t[sh].clone().add(e.multiplyScalar(.29));
-    t[wr] = t[el].clone().add(t[sh].clone().add(d.multiplyScalar(.54)).sub(t[el]).normalize().multiplyScalar(.27));
-  };
-  armTo('lSh', 'lEl', 'lWr', V(.12, -.36, .17), .05);
-  armTo('rSh', 'rEl', 'rWr', V(-.36, -.02, -.26), .35);
-}
+
 // Build a full pose (Vector3s) from a shape: feet on the board, knees re-solved to keep the legs their length
 function fromShape(s, look) {
   const p = {};
@@ -1167,6 +1156,7 @@ const ptrUp = e => { ptrs.delete(e.pointerId); pinch0 = 0; };
 canvas.addEventListener('pointerup', ptrUp); canvas.addEventListener('pointercancel', ptrUp);
 canvas.addEventListener('wheel', e => { e.preventDefault(); if (view !== 'free') { view = 'free'; setViewLabel(); } orbit.dist = CL(orbit.dist * Math.exp(e.deltaY * .001), 2.5, 60); }, {passive: false});
 window.__orbit = orbit;
+window.__shapes = () => Object.fromEntries(Object.keys(SHAPE).map(n => { const o = {}; for (const k in SHAPE[n]) o[k] = SHAPE[n][k].clone(); const p = fromShape(o, LOOK[n] || 0); return [n, Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v.toArray()]))]; }));
 const VIEWS = {beach: 'from the beach', line: 'chase cam', back: 'behind you', free: 'drag to rotate'};
 $('view').onclick = e => { const ks = Object.keys(VIEWS); view = ks[(ks.indexOf(view) + 1) % ks.length]; e.target.textContent = 'View: ' + VIEWS[view]; };
 $('speed').oninput = e => { speed = +e.target.value; $('speedv').textContent = speed.toFixed(2) + '×'; };
