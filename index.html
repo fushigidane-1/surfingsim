@@ -43,12 +43,30 @@ input[type=range]{width:110px;accent-color:var(--acc)}
 .card ol{padding-left:20px;margin:12px 0 20px}.card li{margin:4px 0}
 .card .err{color:#ffd166;margin-top:12px}
 .toast{position:fixed;left:50%;top:22%;transform:translateX(-50%);font-size:44px;font-weight:800;text-shadow:0 3px 14px rgba(0,0,0,.45);opacity:0;transition:opacity .35s;pointer-events:none;white-space:nowrap}
+body.phone{background:#0b0f12}
+body.phone #c{left:calc(50vw - 28.125vh);width:56.25vh}
+body.phone .hud,body.phone .ctrl{left:calc(50vw - 28.125vh + 10px);width:calc(56.25vh - 20px);max-width:none}
+body.phone #ver{right:calc(50vw - 28.125vh + 10px)!important;top:auto!important;bottom:62px}
+body.phone #cam{right:calc(50vw - 28.125vh + 10px);width:120px}
+body.phone .hud,.portrait .hud{top:10px;padding:10px 12px}
+body.phone .move,.portrait .move{font-size:22px}
+body.phone .cue,.portrait .cue{font-size:13px}
+body.phone .where,.portrait .where{font-size:12px}
+body.phone .pct,.portrait .pct{font-size:20px;width:52px}
+body.phone .ctrl,.portrait .ctrl{bottom:10px;padding:8px;gap:6px}
+body.phone button,.portrait button{min-height:38px;padding:0 10px;font-size:13px}
+body.phone .toast,.portrait .toast{font-size:26px}
+.portrait .hud,.portrait .ctrl{left:10px;right:10px;width:auto;max-width:none}
+.portrait #ver{top:auto!important;bottom:62px}
+body.phone .cue,.portrait .cue,body.phone .parts,.portrait .parts,body.phone .stats,.portrait .stats{display:none}
+body.phone .ctrl,.portrait .ctrl{flex-wrap:nowrap;overflow-x:auto}
+body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v10</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v11</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -70,6 +88,7 @@ input[type=range]{width:110px;accent-color:var(--acc)}
   <button class="alt" id="restart">Same wave</button>
   <button class="alt" id="newwave">New wave</button>
   <button class="alt" id="wtype">Barrelling</button>
+  <button class="alt" id="phonebtn" aria-pressed="false">Phone frame</button>
 </div>
 
 <div id="cam"><video id="video" playsinline muted></video><canvas id="ov"></canvas></div>
@@ -259,8 +278,13 @@ function anatomical(p) {
   const hipYaw = CL(yawOfL(hp), ...TRUNK.hipYaw), hipTilt = CL(tiltOfL(hp), ...TRUNK.hipTilt);
   const twist = CL(wrapA(yawOfL(sh0) - yawOfL(hp)), ...TRUNK.twist), shTilt = CL(tiltOfL(sh0), ...TRUNK.shTilt);
   const hipD = lineOf(hipYaw, hipTilt), shD = lineOf(hipYaw + twist, shTilt);
+  // Trunk lean follows how low the hips are, as Kelly's does across the whole video (45 frames with clear legs):
+  // deep crouch (hips ~0.64 of leg length) ~46°, medium (~0.77) ~33°, tall (~0.92) ~22°, allowed a little either side
   let sp = shM0.clone().sub(hipM).normalize(); const lean = Math.acos(CL(sp.y, -1, 1)) / DEG;
-  if (lean > TRUNK.spineMax) { const h = V(sp.x, 0, sp.z).normalize(); sp = h.multiplyScalar(Math.sin(TRUNK.spineMax * DEG)).add(V(0, Math.cos(TRUNK.spineMax * DEG), 0)); }
+  const hipH = (hipM.y - LEN.ank) / (LEN.thigh + LEN.shin);
+  const typ = hipH < .77 ? 46 + (33 - 46) * CL((hipH - .64) / .13, 0, 1) : 33 + (22 - 33) * CL((hipH - .77) / .15, 0, 1);
+  const want = CL(lean, typ - 10, typ + 8);
+  if (want !== lean) { const h = V(sp.x, 0, sp.z); if (h.lengthSq() < 1e-6) h.set(-1, 0, 0); h.normalize(); sp = h.multiplyScalar(Math.sin(want * DEG)).add(V(0, Math.cos(want * DEG), 0)); }
   const q = new THREE.Quaternion().setFromUnitVectors(sh0, shD); // arms turn with the corrected shoulders
   const o = {lKn: p.lKn, rKn: p.rKn, nose: p.nose, earM: p.earM};
   o.lHip = hipM.clone().addScaledVector(hipD, -LEN.hipW / 2); o.rHip = hipM.clone().addScaledVector(hipD, LEN.hipW / 2);
@@ -967,8 +991,11 @@ const demoPose = () => ghostPose();
 
 // ---------- Loop ----------
 function resize() {
-  const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+  const ph = document.body.classList.contains('phone'), h = innerHeight, w = ph ? Math.round(h * 9 / 16) : innerWidth;
+  document.body.classList.toggle('portrait', !ph && w < h);
+  renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
 }
+if (location.hash === '#phone') document.body.classList.add('phone');
 addEventListener('resize', resize); resize();
 
 let last = performance.now(), flow = 0, simT = 0, rail = 0; const camLook = V(-5, 1.5, 0);
@@ -1040,8 +1067,12 @@ function frame(now) {
     : view === 'beach' ? V(rig.position.x + dir * 3, 4.2, 58) // filmed from the rocks on a long lens, like the footage
     : rig.position.clone().add(V(0, 2.2, 5.2));
   const lookT = view === 'line' ? off.clone().multiplyScalar(-3).add(V(0, 1.0, 0)) : view === 'beach' ? V(dir * (window.__look ?? 1.2), .9 - rig.position.y * .35, 0) : V(0, 1.4, -2);
-  const fov = view === 'beach' ? (window.__fov || 6.5) : 55; // long lens from the beach
-  if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); cam.position.copy(cp); }
+  let fov = view === 'beach' ? (window.__fov || 6.5) : 55; // long lens from the beach
+  if (cam.aspect < 1) { // portrait: keep enough width to see the rider and the wave around them
+    const hf = 2 * Math.atan(Math.tan(fov * Math.PI / 360) * 16 / 9) * (view === 'beach' ? .45 : .8);
+    fov = Math.min(view === 'beach' ? 24 : 95, 2 * Math.atan(Math.tan(hf / 2) / cam.aspect) * 180 / Math.PI);
+  }
+  if (Math.abs(cam.fov - fov) > .01) { const jump = Math.abs(cam.fov - fov) > 5; cam.fov = fov; cam.updateProjectionMatrix(); if (jump) cam.position.copy(cp); }
   waterMat.uniforms.uNear.value = view === 'beach' ? 90 : 40; waterMat.uniforms.uFar.value = view === 'beach' ? 320 : 140;
   scene.fog.near = view === 'beach' ? 90 : 40; scene.fog.far = view === 'beach' ? 320 : 140;
   cam.position.lerp(cp, Math.min(1, dt * 2.2));
@@ -1063,6 +1094,8 @@ $('view').onclick = e => { const ks = Object.keys(VIEWS); view = ks[(ks.indexOf(
 $('speed').oninput = e => { speed = +e.target.value; $('speedv').textContent = speed.toFixed(2) + '×'; };
 $('wait').onclick = e => { wait = !wait; e.target.setAttribute('aria-pressed', wait); };
 $('restart').onclick = restart;
+$('phonebtn').onclick = e => { const on = document.body.classList.toggle('phone'); e.target.setAttribute('aria-pressed', on); resize(); };
+$('phonebtn').setAttribute('aria-pressed', document.body.classList.contains('phone'));
 $('newwave').onclick = () => { seed = Math.floor(Math.random() * 1e6); buildWave(Math.random() < .5 ? 'barrel' : 'crumble'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind]; toast('New wave · ' + WNAME[waveKind].toLowerCase()); };
 $('wtype').onclick = () => { buildWave(waveKind === 'barrel' ? 'crumble' : 'barrel'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind]; };
 addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Go'); } });
