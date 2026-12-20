@@ -66,7 +66,7 @@ body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v13</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v14</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -958,17 +958,20 @@ let toastT;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, 1400); }
 const grade = s => s >= .85 ? 'Clean' : s >= .7 ? 'Good' : 'Keep working';
 
-// Smooth path through the keyframes (Catmull-Rom on time)
-function cr(a, b, c, d, t) {
-  const f = (p0, p1, p2, p3) => Array.isArray(p1) ? p1.map((_, i) => f(p0[i], p1[i], p2[i], p3[i]))
-    : .5 * (2*p1 + (p2 - p0)*t + (2*p0 - 5*p1 + 4*p2 - p3)*t*t + (3*p1 - p0 - 3*p2 + p3)*t*t*t);
-  const o = {}; for (const key in b) o[key] = f(a[key], b[key], c[key], d[key]); return o;
-}
+// Smooth path through the keyframes: Catmull-Rom with tangents scaled by the real time between keys,
+// so speed carries smoothly through each move instead of lurching where long and short steps meet
 function at(t, get) {
   const n = ride.length, tt = CL(t, 0, ride[n - 1].t - 1e-4);
   let i = 0; while (i < n - 2 && ride[i + 1].t <= tt) i++;
-  const g = j => get(ride[CL(j, 0, n - 1)]);
-  return cr(g(i - 1), g(i), g(i + 1), g(i + 2), (tt - ride[i].t) / (ride[i + 1].t - ride[i].t));
+  const T_ = j => ride[CL(j, 0, n - 1)].t, g = j => get(ride[CL(j, 0, n - 1)]);
+  const t1 = T_(i), t2 = T_(i + 1), h = t2 - t1, s = (tt - t1) / h;
+  const tan = (j, a, b, c) => { const dt = T_(j + 1) - T_(j - 1); return dt > 1e-6 ? (c - a) / dt : 0; };
+  const s2 = s * s, s3 = s2 * s, h00 = 2*s3 - 3*s2 + 1, h10 = s3 - 2*s2 + s, h01 = -2*s3 + 3*s2, h11 = s3 - s2;
+  const f = (p0, p1, p2, p3) => Array.isArray(p1) ? p1.map((_, k) => f(p0[k], p1[k], p2[k], p3[k]))
+    : h00*p1 + h10*h*tan(i, p0, p1, p2) + h01*p2 + h11*h*tan(i + 1, p1, p2, p3);
+  const A = g(i - 1), B = g(i), C = g(i + 1), D = g(i + 2), o = {};
+  for (const key in B) o[key] = f(A[key], B[key], C[key], D[key]);
+  return o;
 }
 const pathAt = t => at(t, k => ({x: k.x, h: k.h}));
 // Each step of a maneuver uses one of Kelly's measured body positions
@@ -993,7 +996,9 @@ function step(dt) {
   if (!holding) {
     const follow = wait && mode === 'cam' ? Math.min(1, Math.max(.3, .3 + match)) : 1;
     let nt = T + dt * speed * follow;
-    if (nk && nt >= nk.t) { nt = nk.t; holding = nk; holdT = 0; okT = 0; best = 0; }
+    if (mode !== 'cam') { // watching the expert: ride straight through the moves, no stopping
+      while (keys[nextKey] && nt >= keys[nextKey].t) { results.push(1); nextKey++; drawSteps(); }
+    } else if (nk && nt >= nk.t) { nt = nk.t; holding = nk; holdT = 0; okT = 0; best = 0; }
     T = nt;
   } else {
     holdT += dt; best = Math.max(best, match);
@@ -1013,8 +1018,9 @@ function step(dt) {
     if (mode === 'cam') { waves.push(avg); toast('Wave ' + wave + ' · ' + Math.round(avg * 100) + '%'); }
     wave++; seed = (seed * 9301 + 49297) % 233280; buildWave(seed % 2 ? 'barrel' : 'crumble'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind];
   }
-  const k = holding || keys[nextKey] || keys[keys.length - 1];
-  $('phase').textContent = holding ? (wait && mode === 'cam' ? 'Hold it, match the surfer' : 'Now') : 'Next';
+  const just = mode !== 'cam' && keys[nextKey - 1] && T - keys[nextKey - 1].t < .35 ? keys[nextKey - 1] : null; // the move he's doing right now
+  const k = holding || just || keys[nextKey] || keys[keys.length - 1];
+  $('phase').textContent = holding ? (wait && mode === 'cam' ? 'Hold it, match the surfer' : 'Now') : just ? 'Now' : 'Next';
   $('move').textContent = k.key;
   $('cue').textContent = KEYS[k.key].cue;
   $('where').textContent = KEYS[k.key].where;
