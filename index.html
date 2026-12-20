@@ -73,15 +73,15 @@ input[type=range]{width:110px;accent-color:var(--acc)}
 <div class="start" id="start">
   <div class="card">
     <h1>Surf t'ai chi</h1>
-    <div>Slow-motion surfing drills. Match the glowing ghost with your own body, head included.</div>
+    <div>Slow-motion surfing drills. Match the glowing ghost with your own body, head included. The demo shows an expert matching it perfectly.</div>
     <ol>
       <li>Put your laptop or webcam about 2.5–3 m away so your whole body is in view, feet included.</li>
       <li>Face the screen like you are facing the wave. Feet wide, side by side.</li>
-      <li>Move slowly and line your avatar up with the ghost. Limbs turn green when they match. The ghost's gaze line shows where to look.</li>
+      <li>Move slowly and line your avatar up with the ghost. Any part that's off glows red. The ghost's gaze line shows where to look.</li>
     </ol>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <button id="go">Start with camera</button>
-      <button class="alt" id="demo">Watch demo (no camera)</button>
+      <button class="alt" id="demo">Watch an expert (no camera)</button>
     </div>
     <div class="err" id="err"></div>
   </div>
@@ -173,19 +173,23 @@ const ease = t => t < .5 ? 2*t*t : 1 - (-2*t + 2)**2 / 2;
 
 // ---------- The drill ----------
 // look: head turn (+ = towards the direction of travel), pitch: + = eyes up
-const DEF = {hipH:.8, w:.62, lean:-.12, side:0, twist:0, hipTwist:0, look:.8, pitch:0, cx:0, cz:0,
-  la:[[-.7,-.55,-.3],[-.75,-.35,-.4]], ra:[[.6,-.75,-.15],[.45,-.7,-.45]]};
+// Regular foot, frontside: facing the wave (-Z), riding towards the left of the screen (-X).
+// twist: shoulders, - = lead shoulder swings into the turn up the face. look: head yaw on top of the shoulders, + = towards the lead shoulder.
+// pitch: + = eyes up. lean/cz: weight over toes (-) or heels (+); the board rolls onto that rail and the whole body tips with it.
+const DEF = {hipH:.78, w:.64, lean:-.15, side:0, twist:-.1, hipTwist:0, look:1.0, pitch:-.05, cx:0, cz:0,
+  la:[[-.75,-.45,-.45],[-.8,-.3,-.5]], ra:[[.5,-.8,-.3],[.3,-.8,-.5]]};
 const MOVES = [
-  {name:'Stance', cue:'Feet wide, knees soft, chest to the wave. Turn your head and look down the line.', k:{}},
-  {name:'Compress', cue:'Sink slowly. Knees and ankles bend, chest over your toes. Eyes stay down the line.',
-    k:{hipH:.66, lean:-.32, look:.7, pitch:-.1, la:[[-.6,-.6,-.5],[-.6,-.5,-.6]], ra:[[.4,-.8,-.4],[.3,-.7,-.6]]}},
-  {name:'Bottom turn', cue:'Stay low, press through your toes. Lead hand reaches to the wave. Head turns first: look up at the lip.',
-    k:{hipH:.63, lean:-.45, twist:.35, hipTwist:.15, look:-.05, pitch:.55, la:[[-.35,-.7,-.6],[-.25,-.75,-.6]], ra:[[.15,-.5,-.85],[-.25,-.35,-.9]]}},
-  {name:'Extend', cue:'Rise up the face. Legs straighten slowly, arms lift, eyes stay on the lip.',
-    k:{hipH:.87, lean:-.08, twist:.2, look:.2, pitch:.35, la:[[-.8,-.05,-.4],[-.85,.2,-.3]], ra:[[.7,-.2,-.5],[.6,0,-.7]]}},
-  {name:'Top turn', cue:'Head leads: look back down the face. Shoulders wind back, trail arm swings behind, weight onto your heels.',
-    k:{hipH:.76, lean:.18, side:.05, twist:-.7, hipTwist:-.3, look:-.25, pitch:-.35, la:[[.2,-.5,-.75],[.45,-.35,-.6]], ra:[[.55,-.35,.7],[.4,-.3,.8]]}},
-  {name:'Reset', cue:'Come back down, square up and look down the line again.', k:{hipH:.72, lean:-.2, look:.8}}];
+  {name:'Stance', cue:'Feet wide, knees soft, chest to the wave. Head turned over your lead shoulder, eyes down the line.', k:{}},
+  {name:'Compress', cue:'Drop low. Knees and ankles fold, hips sink, chest over your toes. Eyes find the bottom of the wave.',
+    k:{hipH:.6, lean:-.38, cz:-.06, twist:-.2, hipTwist:-.05, look:1.0, pitch:-.25, la:[[-.55,-.7,-.45],[-.5,-.75,-.4]], ra:[[.25,-.75,-.6],[.05,-.7,-.7]]}},
+  {name:'Bottom turn', cue:'Head first: look up at the lip. Then shoulders turn, then hips. Stay low and lean into the wave on your toes.',
+    k:{hipH:.56, lean:-.55, cz:-.12, twist:-.65, hipTwist:-.3, look:1.05, pitch:.65, la:[[-.35,-.75,-.55],[-.2,-.85,-.45]], ra:[[-.05,-.35,-.93],[-.35,-.05,-.93]]}},
+  {name:'Extend', cue:'Drive up the face. Legs straighten, arms lift, eyes stay on the lip.',
+    k:{hipH:.9, lean:-.18, cz:-.03, twist:-.55, hipTwist:-.35, look:.95, pitch:.45, la:[[-.85,.15,-.4],[-.8,.35,-.3]], ra:[[.25,.05,-.95],[.05,.25,-.95]]}},
+  {name:'Top turn', cue:'Head whips round to look back down the face. Shoulders unwind hard, hips follow, weight onto your heels.',
+    k:{hipH:.68, lean:.32, cz:.08, side:.06, twist:.95, hipTwist:.45, look:.55, pitch:-.45, la:[[-.6,-.5,.5],[-.5,-.4,.75]], ra:[[.75,-.3,.55],[.6,-.2,.75]]}},
+  {name:'Reset', cue:'Fold back down, square up and look down the line again.',
+    k:{hipH:.66, lean:-.25, cz:-.04, twist:-.15, hipTwist:-.05, look:1.0, pitch:-.15, la:[[-.6,-.6,-.45],[-.6,-.6,-.45]], ra:[[.35,-.8,-.45],[.15,-.75,-.6]]}}];
 const K = MOVES.map(m => ({...DEF, ...m.k}));
 const N = K.length;
 
@@ -358,53 +362,77 @@ const bg = new THREE.CapsuleGeometry(.26, 1.55, 6, 20); bg.rotateZ(Math.PI/2); b
 board.add(new THREE.Mesh(bg, new THREE.MeshStandardMaterial({color: 0xfdfcf7, roughness: .4})));
 board.add(new THREE.Mesh(new THREE.BoxGeometry(1.6, .075, .03), new THREE.MeshStandardMaterial({color: 0xff6b3d})));
 const body = new THREE.Group(); rig.add(body);
+const meG = new THREE.Group(), ghostG = new THREE.Group(); body.add(meG, ghostG);
 
-const cyl = new THREE.CylinderGeometry(1, 1, 1, 14), sph = new THREE.SphereGeometry(1, 18, 14), UP = V(0,1,0);
-const cone = new THREE.ConeGeometry(.045, .12, 12);
+// Human figure: tapered limbs, chest/belly/pelvis, neck, head with hair and nose, hands and feet
+const sph = new THREE.SphereGeometry(1, 24, 16), UP = V(0,1,0);
+const SKIN = 0xc98b64, RASH = 0x1f2f3a, SHORTS = 0xff6b3d, HAIR = 0x3b2a1e;
+const LIMBS = [ // from, to, radius at start, radius at end, colour
+  ['lSh','lEl',.05,.04,SKIN],['lEl','lWr',.04,.028,SKIN],['rSh','rEl',.05,.04,SKIN],['rEl','rWr',.04,.028,SKIN],
+  ['lHip','lKn',.08,.056,SHORTS],['lKn','lAn',.054,.034,SKIN],['rHip','rKn',.08,.056,SHORTS],['rKn','rAn',.054,.034,SKIN]];
+const JOINTS = [['lEl',.04,SKIN,'lShlEl'],['rEl',.04,SKIN,'rShrEl'],['lWr',.029,SKIN,'lEllWr'],['rWr',.029,SKIN,'rElrWr'],
+  ['lKn',.056,SKIN,'lHiplKn'],['rKn',.056,SKIN,'rHiprKn'],['lAn',.035,SKIN,'lKnlAn'],['rAn',.035,SKIN,'rKnrAn'],
+  ['lSh',.058,RASH,'lShrSh'],['rSh',.058,RASH,'lShrSh']];
+const M4 = new THREE.Matrix4();
+function orient(mesh, c, X, Y, r) { // place an ellipsoid at c with its y axis along Y, x axis towards X, radii r
+  const y = Y.clone().normalize(), x = X.clone().addScaledVector(y, -X.dot(y)).normalize(), z = x.clone().cross(y);
+  mesh.position.copy(c); mesh.quaternion.setFromRotationMatrix(M4.makeBasis(x, y, z)); mesh.scale.set(r[0], r[1], r[2]);
+}
 class Figure {
-  constructor(color, ghost) {
-    this.g = new THREE.Group(); body.add(this.g);
-    const mk = () => ghost
-      ? new THREE.MeshStandardMaterial({color, emissive: color, emissiveIntensity: .7, transparent: true, opacity: .32, depthWrite: false})
-      : new THREE.MeshStandardMaterial({color, roughness: .55});
-    this.limbs = DRAW.map(([a, b, r]) => {
-      const m = mk(), mesh = new THREE.Mesh(cyl, m), ja = new THREE.Mesh(sph, m);
-      ja.scale.setScalar(r * 1.05); this.g.add(mesh, ja);
-      return {a, b, r, mesh, ja, m};
-    });
-    this.headM = mk(); this.head = new THREE.Mesh(sph, this.headM); this.head.scale.setScalar(.115); this.g.add(this.head);
-    this.noseM = ghost ? mk() : new THREE.MeshStandardMaterial({color: 0x06222e}); this.noseC = new THREE.Mesh(cone, this.noseM); this.g.add(this.noseC);
+  constructor(parent, ghost) {
+    this.g = new THREE.Group(); parent.add(this.g); this.ghost = ghost;
+    const gm = new THREE.MeshStandardMaterial({color: 0x8ff6ff, emissive: 0x8ff6ff, emissiveIntensity: .6, transparent: true, opacity: .3, depthWrite: false});
+    const mk = c => ghost ? gm : new THREE.MeshStandardMaterial({color: c, roughness: c === SKIN ? .6 : .8});
+    const add = (geo, c, key) => { const m = new THREE.Mesh(geo, mk(c)); m.userData.key = key; this.g.add(m); return m; };
+    this.limbs = LIMBS.map(([a, b, r0, r1, c]) => ({a, b, m: add(new THREE.CylinderGeometry(r1, r0, 1, 18), c, a + b)}));
+    this.joints = JOINTS.map(([n, r, c, key]) => { const m = add(sph, c, key); m.scale.setScalar(r); return {n, m}; });
+    this.chest = add(sph, RASH, 'lShrSh'); this.belly = add(sph, RASH, 'hipMshM'); this.pelvis = add(sph, SHORTS, 'lHiprHip');
+    this.neck = add(new THREE.CylinderGeometry(.045, .05, 1, 14), SKIN, 'shMearM');
+    this.head = add(sph, SKIN, 'earMnose'); this.hair = add(sph, HAIR, 'earMnose');
+    this.nose = add(new THREE.ConeGeometry(.016, .045, 8), SKIN, 'earMnose');
+    this.hands = ['l', 'r'].map(s => add(sph, SKIN, s + 'El' + s + 'Wr'));
+    this.feet = ['l', 'r'].map(s => add(sph, SKIN, s + 'Kn' + s + 'An'));
     if (ghost) {
       this.gaze = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, 1, 6),
         new THREE.MeshBasicMaterial({color: 0x8ff6ff, transparent: true, opacity: .55, depthWrite: false}));
       this.g.add(this.gaze);
     }
-    this.base = new THREE.Color(color);
   }
   set(p, per) {
-    for (const L of this.limbs) {
-      const A = p[L.a], B = p[L.b], d = B.clone().sub(A), len = d.length();
-      L.mesh.position.copy(A).addScaledVector(d, .5);
-      L.mesh.scale.set(L.r, len, L.r);
-      L.mesh.quaternion.setFromUnitVectors(UP, d.normalize());
-      L.ja.position.copy(A);
-      if (per) { const s = per[L.a + L.b]; if (s !== undefined) L.m.color.setHSL(s * .33, .75, .5); else L.m.color.copy(this.base); }
-    }
-    const f = p.nose.clone().sub(p.earM).normalize();
-    this.head.position.copy(p.earM).addScaledVector(f, .015);
-    this.noseC.position.copy(p.earM).addScaledVector(f, .14);
-    this.noseC.quaternion.setFromUnitVectors(UP, f);
-    if (per) { const s = per['earMnose']; this.headM.color.setHSL(s * .33, .75, .5); }
+    const seg = (m, A, B) => { const d = B.clone().sub(A), len = d.length(); m.position.copy(A).addScaledVector(d, .5); m.scale.set(1, len, 1); m.quaternion.setFromUnitVectors(UP, d.normalize()); };
+    for (const L of this.limbs) seg(L.m, p[L.a], p[L.b]);
+    for (const J of this.joints) J.m.position.copy(p[J.n]);
+    const sx = p.rSh.clone().sub(p.lSh), hx = p.rHip.clone().sub(p.lHip), up = p.shM.clone().sub(p.hipM), y = up.clone().normalize();
+    orient(this.chest, p.shM.clone().addScaledVector(y, -.12), sx, up, [.175, .16, .105]);
+    orient(this.belly, p.hipM.clone().lerp(p.shM, .42), sx.clone().add(hx), up, [.145, .15, .095]);
+    orient(this.pelvis, p.hipM.clone().addScaledVector(y, .02), hx, up, [.165, .11, .1]);
+    const hy = p.earM.clone().sub(p.shM).normalize(), f = p.nose.clone().sub(p.earM).normalize(), hxv = f.clone().cross(hy);
+    seg(this.neck, p.shM.clone().addScaledVector(y, .02), p.earM.clone().addScaledVector(hy, -.06));
+    const hc = p.earM.clone().addScaledVector(hy, .025);
+    orient(this.head, hc, hxv, hy, [.078, .108, .096]);
+    orient(this.hair, hc.clone().addScaledVector(f, -.022).addScaledVector(hy, .022), hxv, hy, [.083, .1, .094]);
+    this.nose.position.copy(hc).addScaledVector(f, .1); this.nose.quaternion.setFromUnitVectors(UP, f);
+    ['l', 'r'].forEach((s, i) => {
+      const fd = p[s + 'Wr'].clone().sub(p[s + 'El']).normalize();
+      orient(this.hands[i], p[s + 'Wr'].clone().addScaledVector(fd, .07), fd.clone().cross(UP).lengthSq() > 1e-4 ? fd.clone().cross(UP) : V(1,0,0), fd, [.042, .075, .02]);
+      const ft = p[s + 'Toe'].clone().sub(p[s + 'An']); ft.y = 0;
+      const fl = ft.length() || .2, fn = ft.normalize();
+      orient(this.feet[i], p[s + 'An'].clone().addScaledVector(fn, fl * .45).add(V(0, -.025, 0)), fn.clone().cross(UP), fn, [.045, Math.max(.11, fl * .6), .035]);
+    });
+    if (per && !this.ghost) this.g.children.forEach(m => {
+      const s = per[m.userData.key]; if (s === undefined || !m.material.emissive) return;
+      m.material.emissive.setHex(0xff3b1f); m.material.emissiveIntensity = Math.max(0, .85 - s) * 1.1; // glows red only where you're off
+    });
     if (this.gaze) {
       this.gaze.scale.set(1, 1.8, 1);
-      this.gaze.position.copy(p.earM).addScaledVector(f, .2 + .9);
+      this.gaze.position.copy(hc).addScaledVector(f, 1.05);
       this.gaze.quaternion.setFromUnitVectors(UP, f);
     }
   }
   show(v) { this.g.visible = v; }
 }
-const ghost = new Figure(0x8ff6ff, true);
-const me = new Figure(0xffffff, false);
+const ghost = new Figure(ghostG, true);
+const me = new Figure(meG, false);
 me.show(false);
 
 // ---------- Tracking ----------
@@ -481,7 +509,7 @@ function track(now) {
 let goofy = false, speed = .25, wait = true, view = 'line';
 let seg = 0, u = 0, phase = 'move', holdT = 0, okT = 0, best = 0, results = [], wave = 1, waves = [], match = 0;
 const partM = Object.fromEntries(PARTS.map(P => [P, 0]));
-let paused = false, demoHist = [], boardZ = 2.2, rail = 0, heading = 0;
+let paused = false, boardZ = 2.2, rail = 0, gRail = 0, heading = 0;
 const steps = $('steps'); steps.innerHTML = MOVES.map(() => '<span></span>').join('');
 $('parts').innerHTML = PARTS.map(P => `<div>${P}<b><i id="p${P}"></i></b></div>`).join('');
 
@@ -493,7 +521,19 @@ let toastT;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, 1400); }
 const grade = s => s >= .85 ? 'Clean' : s >= .7 ? 'Good' : 'Keep working';
 
-function ghostK() { const nx = (seg + 1) % N; return phase === 'move' ? lerpK(K[seg], K[nx], ease(u)) : K[seg]; }
+// Smooth path through the key poses (Catmull-Rom), with the kinetic chain: head leads, shoulders and arms next, hips and legs last
+function cr(a, b, c, d, t) {
+  const f = (p0, p1, p2, p3) => Array.isArray(p1) ? p1.map((_, i) => f(p0[i], p1[i], p2[i], p3[i]))
+    : .5 * (2*p1 + (p2 - p0)*t + (2*p0 - 5*p1 + 4*p2 - p3)*t*t + (3*p1 - p0 - 3*p2 + p3)*t*t*t);
+  const o = {}; for (const key in b) o[key] = f(a[key], b[key], c[key], d[key]); return o;
+}
+function sampleK(T) { const i = Math.floor(T), g = j => K[((j % N) + N) % N]; return cr(g(i-1), g(i), g(i+1), g(i+2), T - i); }
+function ghostK() {
+  const T = phase === 'move' ? seg + u : seg;
+  const k = sampleK(T), kh = sampleK(T + .3), ka = sampleK(T + .15);
+  k.look = kh.look; k.pitch = kh.pitch; k.twist = ka.twist; k.la = ka.la; k.ra = ka.ra;
+  return k;
+}
 const pose = k => goofy ? mirror(build(k)) : build(k);
 
 function step(dt) {
@@ -506,7 +546,7 @@ function step(dt) {
   } else {
     holdT += dt; best = Math.max(best, match);
     okT = match >= .7 ? okT + dt : 0;
-    const done = !tracking ? holdT > 1.5 : wait ? okT > .5 || holdT > 12 : holdT > 1.2;
+    const done = !tracking ? holdT > 1.5 : mode === 'demo' ? holdT > .15 : wait ? okT > .5 || holdT > 12 : holdT > 1.2;
     if (done) {
       if (tracking) {
         results.push(best);
@@ -528,16 +568,8 @@ function step(dt) {
   $('stats').textContent = 'Wave ' + wave + ' · move ' + (results.length + 1) + ' of ' + N + ' · best wave ' + bestW;
 }
 
-// Demo: a fake "you" that follows the ghost half a second late, a bit sloppy (head included)
-function demoPose(tsec) {
-  demoHist.push({t: tsec, k: ghostK()});
-  while (demoHist.length > 2 && demoHist[1].t < tsec - .6) demoHist.shift();
-  const k = JSON.parse(JSON.stringify(demoHist[0].k));
-  k.hipH += .03 * Math.sin(tsec * .9); k.twist += .12 * Math.sin(tsec * .7);
-  k.look += .35 * Math.sin(tsec * .5); k.pitch += .2 * Math.sin(tsec * .8);
-  k.la[0][1] += .25 * Math.sin(tsec * 1.1); k.ra[1][2] += .3 * Math.sin(tsec * .8);
-  return pose(k);
-}
+// Demo: an expert who matches the ghost exactly, to check the model of good surfing itself
+const demoPose = () => pose(ghostK());
 
 // ---------- Loop ----------
 function resize() {
@@ -553,7 +585,7 @@ function frame(now) {
   if (!paused) { step(dt); flow += dt * (.15 + speed * 1.4); simT += dt * speed; }
   const gp = pose(ghostK());
   let up = null;
-  if (mode === 'cam') up = userPose; else if (mode === 'demo') up = demoPose(tsec);
+  if (mode === 'cam') up = userPose; else if (mode === 'demo') up = demoPose();
   let per = null;
   if (up) {
     const s = score(up, gp), k = Math.min(1, dt * 6);
@@ -574,18 +606,22 @@ function frame(now) {
   const shYaw = Math.atan2(-(drv.rSh.z - drv.lSh.z), drv.rSh.x - drv.lSh.x);
   const dir = goofy ? -1 : 1; // the tail of the board points this way along X
   // Turning shoulders and hips turns the board: into the face on a bottom turn, back down on a top turn
-  const hTarget = CL(-(shYaw * .7 + hipYaw * .5) * 1.3, -1.1, 1.1);
+  const hTarget = CL((shYaw * .7 + hipYaw * .5) * 1.3, -1.2, 1.2);
   heading += (hTarget - heading) * Math.min(1, dt * 2.5);
-  rail += (CL(lean * 1.3, -.3, .3) - rail) * Math.min(1, dt * 4);
+  // Weight over the toes or heels rolls the board onto that rail; the body tips with it (a carve)
+  const railOf = p => CL((p.shM.z - (p.lAn.z + p.rAn.z) / 2) * 1.7, -.55, .55);
+  rail += (railOf(drv) - rail) * Math.min(1, dt * 4);
+  gRail += (railOf(gp) - gRail) * Math.min(1, dt * 4);
   const nose = V(-dir, 0, 0).applyAxisAngle(UP, heading);
-  boardZ = CL(boardZ + (nose.z * 2.4 + (2.4 - boardZ) * .15) * dt * speed * 3, .7, 3.2); // gravity pulls you back down
+  boardZ = CL(boardZ + (nose.z * 1.8 + (2.3 - boardZ) * .2) * dt * speed * 3, 1.35, 3.2); // gravity pulls you back down
   const f = faceAt(boardZ);
   const tilt = Math.atan(-f.slope);
   rig.position.set(0, f.y, boardZ);
   rig.rotation.set(0, heading, 0);
   // the board banks onto its rail against the face; the rider stays more upright
   board.rotation.set(tilt * .8 + rail, 0, 0);
-  body.rotation.set(tilt * .25, 0, 0);
+  meG.rotation.set(tilt * .2 + rail * .75, 0, 0);
+  ghostG.rotation.set(tilt * .2 + gRail * .75, 0, 0);
 
   world.scale.x = goofy ? -1 : 1;
   waterMat.uniforms.uFlow.value = flow;
