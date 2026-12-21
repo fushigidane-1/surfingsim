@@ -61,12 +61,26 @@ body.phone .toast,.portrait .toast{font-size:26px}
 body.phone .cue,.portrait .cue,body.phone .parts,.portrait .parts,body.phone .stats,.portrait .stats{display:none}
 body.phone .ctrl,.portrait .ctrl{flex-wrap:nowrap;overflow-x:auto}
 body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
+#pad{display:none;position:fixed;left:0;right:0;bottom:0;height:42vh;z-index:6;pointer-events:none;touch-action:none;user-select:none;-webkit-user-select:none}
+body.playing.touch #pad,body.playing.phone #pad,body.playing.portrait #pad{display:block}
+body.phone #pad{left:calc(50vw - 28.125vh);right:auto;width:56.25vh}
+#pad .stick{position:absolute;left:7%;bottom:9%;width:min(38vw,21vh,170px);aspect-ratio:1;border-radius:50%;background:rgba(6,34,46,.42);border:2px solid rgba(255,255,255,.35);pointer-events:auto;touch-action:none}
+#pad .stick i{position:absolute;left:30%;top:30%;width:40%;height:40%;border-radius:50%;background:rgba(255,255,255,.82);box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#pad .btns{position:absolute;right:6%;bottom:8%;width:min(42vw,23vh,190px);aspect-ratio:1}
+#pad .btns button{position:absolute;width:36%;height:36%;border-radius:50%;padding:0;border:2px solid rgba(255,255,255,.5);background:rgba(6,34,46,.5);color:#fff;font:700 min(6vw,3.4vh,26px)/1 system-ui,sans-serif;pointer-events:auto;touch-action:none}
+#pad .btns button.on{background:rgba(255,255,255,.4)}
+#pad .tri{left:32%;top:0;color:#7fe0c4!important}#pad .crs{left:32%;bottom:0;color:#8fb8ff!important}#pad .sqr{left:0;top:32%;color:#f4a6d2!important}#pad .cir{right:0;top:32%;color:#ff8a80!important}
+#pad #padmenu{position:absolute;left:4%;top:4%;width:44px;height:44px;border-radius:10px;padding:0;background:rgba(6,34,46,.6);color:#fff;border:0;font-size:20px;pointer-events:auto}
+body.playing.touch .ctrl,body.playing.phone .ctrl,body.playing.portrait .ctrl{display:none}
+body.playing.showctrl .ctrl{display:flex!important;bottom:auto;top:70px}
+body.playing.portrait #ver,body.playing.phone #ver{bottom:auto!important;top:30vh!important}
+body.playing .parts,body.playing .steps,body.playing .stats,body.playing #wait{display:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v18</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v19</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -83,12 +97,24 @@ body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
 <div class="ctrl">
   <button class="alt" id="stance" aria-pressed="false">Regular foot</button>
   <button class="alt" id="view">View: from the beach</button>
-  <label>Slow-mo <input id="speed" type="range" min="0.1" max="0.6" step="0.05" value="0.25"><span id="speedv">0.25×</span></label>
+  <label>Slow-mo <input id="speed" type="range" min="0.1" max="1" step="0.05" value="0.25"><span id="speedv">0.25×</span></label>
   <button id="wait" aria-pressed="true">Wait for me</button>
   <button class="alt" id="restart">Same wave</button>
   <button class="alt" id="newwave">New wave</button>
   <button class="alt" id="wtype">Barrelling</button>
   <button class="alt" id="phonebtn" aria-pressed="false">Phone frame</button>
+  <button class="alt" id="playbtn">Ride it yourself</button>
+</div>
+
+<div id="pad">
+  <div class="stick" id="stick" aria-label="Steer: left and right turn, up pumps, down stalls"><i id="knob"></i></div>
+  <div class="btns">
+    <button data-b="triangle" class="tri" aria-label="Snap">△</button>
+    <button data-b="circle" class="cir" aria-label="Grab">○</button>
+    <button data-b="cross" class="crs" aria-label="Crouch and air">✕</button>
+    <button data-b="square" class="sqr" aria-label="Carve">□</button>
+  </div>
+  <button id="padmenu" aria-label="Menu">☰</button>
 </div>
 
 <div id="cam"><video id="video" playsinline muted></video><canvas id="ov"></canvas></div>
@@ -106,6 +132,7 @@ body.phone .ctrl>*,.portrait .ctrl>*{flex:none}
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <button id="go">Start with camera</button>
       <button class="alt" id="demo">Watch an expert (no camera)</button>
+      <button class="alt" id="play">Ride it yourself (game pad / keys / touch)</button>
     </div>
     <div class="err" id="err"></div>
   </div>
@@ -964,6 +991,7 @@ const steps = $('steps');
 $('parts').innerHTML = PARTS.map(P => `<div>${P}<b><i id="p${P}"></i></b></div>`).join('');
 const keyList = () => ride.filter(k => k.key);
 function restart() {
+  if (mode === 'play') return playReset();
   T = 0; holding = null; results = []; holdT = 0; okT = 0; best = 0; nextKey = 0;
   steps.innerHTML = keyList().map(k => `<span title="${k.key}"></span>`).join(''); drawSteps();
 }
@@ -1017,6 +1045,7 @@ function ghostPose() {
 }
 
 function step(dt) {
+  if (mode === 'play') { playStep(dt * speed); return; }
   const tracking = mode !== 'idle', keys = keyList(), nk = keys[nextKey];
   if (!holding) {
     const follow = wait && mode === 'cam' ? Math.min(1, Math.max(.3, .3 + match)) : 1;
@@ -1070,10 +1099,10 @@ function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   const tsec = now / 1000;
   if (mode === 'cam') track(now);
-  if (!paused) { step(dt); flow += dt * (.15 + speed * 1.4); simT += dt * speed; }
+  if (!paused || mode === 'play') { step(dt); if (!paused) { flow += dt * (.15 + speed * 1.4); simT += dt * speed; } }
   const gp = ghostPose(); window.__gp = gp;
   let up = null;
-  if (mode === 'cam') up = userPose; else if (mode === 'demo') up = demoPose();
+  if (mode === 'cam') up = userPose; else if (mode === 'demo') up = demoPose(); else if (mode === 'play') up = gp; // in play mode the expert's body is yours: draw it solid
   let per = null;
   if (up) {
     const s = score(up, gp), k = Math.min(1, dt * 6);
@@ -1111,6 +1140,7 @@ function frame(now) {
     return new THREE.Quaternion().setFromRotationMatrix(M4.makeBasis(X, Y, X.clone().cross(Y))); };
   const qBoard = basis(n), qRider = new THREE.Quaternion().setFromUnitVectors(n, UP.clone().multiplyScalar(.3).add(n.clone().multiplyScalar(.7)).normalize()).multiply(qBoard); // the body's frame comes from the board's, tipped a little towards upright, so it never comes off the board
   rig.position.copy(pos).addScaledVector(n, .03);
+  if (mode === 'play') rig.position.y += at(T, k => ({a: k.air || 0})).a; // airs
   rig.quaternion.copy(qRider);
   const h0 = V(v0.x, 0, v0.z).normalize(), h1 = V(v1.x, 0, v1.z).normalize();
   const turn = h0.clone().cross(h1).y / e;   // turning rate, rad per second of real time
@@ -1164,6 +1194,7 @@ function frame(now) {
   renderer.autoClear = false; cam.layers.set(1); scene.overrideMaterial = XRAY; const fg = scene.fog; scene.fog = null;
   renderer.render(scene, cam);
   scene.fog = fg; scene.overrideMaterial = null; cam.layers.set(0); renderer.autoClear = true;
+  if (mode === 'play') playHud();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -1189,6 +1220,165 @@ const ptrUp = e => { ptrs.delete(e.pointerId); pinch0 = 0; };
 canvas.addEventListener('pointerup', ptrUp); canvas.addEventListener('pointercancel', ptrUp);
 canvas.addEventListener('wheel', e => { e.preventDefault(); if (view !== 'free') { view = 'free'; setViewLabel(); } orbit.dist = CL(orbit.dist * Math.exp(e.deltaY * .001), 2.5, 60); }, {passive: false});
 window.__orbit = orbit;
+
+// ---------- Play mode: ride the wave yourself, with Kelly Slater's Pro Surfer controls ----------
+// Left stick / D-pad: steer (right turns up the face in the chase cam), up = pump for speed, down = stall.
+// ✕ hold = crouch and load up; still holding at the lip = launch an air. □ hold = carve (sharper turns).
+// ○ = grab (rail grab on the face, grab in the air). △ at the top of the face = snap; elsewhere = tail slide.
+// L1/R1 or the stick spin you in the air. R2 = change camera. Start = pause.
+// Works with the keyboard, a Bluetooth/USB game pad (standard mapping) and the on-screen pad.
+const FACE_L = 3.2;                 // metres along the face from the trough to the lip
+const kbd = new Set();
+const touchPad = {x: 0, y: 0, cross: false, square: false, circle: false, triangle: false};
+addEventListener('keydown', e => { if (mode !== 'play') return; kbd.add(e.code); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
+addEventListener('keyup', e => kbd.delete(e.code));
+addEventListener('blur', () => kbd.clear());
+addEventListener('gamepadconnected', e => toast('Controller connected: ' + e.gamepad.id.replace(/\(.*?\)/g, '').trim().slice(0, 40)));
+addEventListener('gamepaddisconnected', () => toast('Controller disconnected'));
+function readInput() {
+  let x = 0, y = 0; const b = {cross: false, square: false, circle: false, triangle: false, l1: false, r1: false, r2: false, start: false};
+  const K = (...c) => c.some(k => kbd.has(k));
+  if (K('ArrowLeft', 'KeyA')) x -= 1; if (K('ArrowRight', 'KeyD')) x += 1; if (K('ArrowUp', 'KeyW')) y += 1; if (K('ArrowDown', 'KeyS')) y -= 1;
+  b.cross = K('Space', 'KeyJ'); b.square = K('KeyK', 'ShiftLeft'); b.circle = K('KeyL'); b.triangle = K('KeyI'); b.l1 = K('KeyQ'); b.r1 = K('KeyE'); b.r2 = K('KeyC'); b.start = K('KeyP', 'Escape');
+  for (const gp of (navigator.getGamepads ? navigator.getGamepads() : [])) {
+    if (!gp) continue;
+    const ax = gp.axes, B = i => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > .5));
+    if (ax.length >= 2 && Math.hypot(ax[0], ax[1]) > .2) { x += ax[0]; y -= ax[1]; }
+    if (B(14)) x -= 1; if (B(15)) x += 1; if (B(12)) y += 1; if (B(13)) y -= 1;
+    b.cross ||= B(0); b.circle ||= B(1); b.square ||= B(2); b.triangle ||= B(3); b.l1 ||= B(4); b.r1 ||= B(5); b.r2 ||= B(7); b.start ||= B(9);
+  }
+  x += touchPad.x; y += touchPad.y; for (const k of ['cross', 'square', 'circle', 'triangle']) b[k] ||= touchPad[k];
+  return {x: CL(x, -1, 1), y: CL(y, -1, 1), ...b};
+}
+
+const PLAY = {}; window.__play = PLAY; window.__playStep = s => playStep(s);
+let prevIn = {};
+function playReset() {
+  Object.assign(PLAY, {x: (EDGE[waveKind] ?? 0) - 3, h: .45, th: .15, s: 7.5, air: null, airH: 0, airV: 0, spinVis: 0, snap: null, slide: 0, land: 0,
+    wipe: 0, slow: 0, score: 0, ride: 0, tube: 0, trick: 'Drop in', pose: 'trim', lastPush: -1, grabT: 0, carveT: 0});
+  T = 0; holding = null; prevIn = {};
+  ride = [playKF(0), playKF(.2)];
+  $('steps').innerHTML = '';
+}
+const playKF = t => ({t, x: PLAY.x, h: PLAY.h, pose: PLAY.pose, spin: PLAY.spinVis, air: PLAY.airH});
+function award(name, pts) { PLAY.score += pts; PLAY.trick = name; toast(name + '  +' + pts); }
+function wipeout(why) { if (PLAY.wipe > 0) return; PLAY.wipe = 1.6; PLAY.trick = why; toast(why); PLAY.air = null; PLAY.airH = 0; PLAY.snap = null; }
+
+function playStep(sdt) {
+  const I = readInput(), pressed = k => I[k] && !prevIn[k];
+  if (pressed('r2')) { const ks = Object.keys(VIEWS).filter(v => v !== 'free'); view = ks[(ks.indexOf(view) + 1) % ks.length]; setViewLabel(); }
+  if (pressed('start')) paused = !paused;
+  prevIn = I;
+  if (paused) return;
+  T += sdt;
+  const P = PLAY, edge = EDGE[waveKind] ?? 0, steer = goofy ? -1 : 1;
+  if (P.wipe > 0) { // tumbling: drift back with the whitewater, then paddle back into the next section
+    P.wipe -= sdt; P.s = Math.max(0, P.s - 8 * sdt); P.x += (C - P.s) * sdt * .5; P.h = Math.max(0, P.h - sdt); P.pose = 'land';
+    if (P.wipe <= 0) { const sc = P.score; playReset(); P.score = sc; P.trick = 'Back in'; }
+  } else if (P.air) { // in the air: keep travelling, gravity pulls you back down; spin with the stick or L1/R1
+    const A = P.air; A.t += sdt;
+    P.airV -= 9.8 * sdt; P.airH = Math.max(0, P.airH + P.airV * sdt);
+    A.rot += ((I.r1 ? 1 : 0) - (I.l1 ? 1 : 0) + I.x) * 7 * sdt * steer;
+    if (I.circle) A.grab += sdt;
+    P.x += (C - P.s * Math.cos(P.th)) * sdt;
+    P.spinVis = A.rot / DEG; P.pose = I.circle ? 'drop' : 'snap';
+    if (P.airH <= 0 && A.t > .15) {
+      const r = ((A.rot % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI, spins = Math.round(Math.abs(A.rot) / (2 * Math.PI));
+      if (Math.abs(r) < 55 * DEG) {
+        const pts = 600 + spins * 900 + Math.round(A.grab * 800);
+        award((spins ? spins * 360 + ' ' : '') + (A.grab > .2 ? 'grab ' : '') + 'air', pts);
+        P.th = -Math.abs(P.th) * .8; P.s *= .85; P.land = .45;
+      } else wipeout('Wipeout! Land with the board pointing down the face');
+      P.air = null; P.airH = 0; P.spinVis = 0;
+    }
+  } else {
+    // steer: rotate the board on the face (0 = down the line, + = up the face)
+    const carve = I.square, rate = (carve ? 3.4 : 2.1) * (P.snap ? 0 : 1);
+    P.th += I.x * rate * sdt * steer;
+    P.th = Math.atan2(Math.sin(P.th), Math.cos(P.th));
+    if (carve && Math.abs(I.x) > .5) { P.carveT += sdt; if (P.carveT > .45) { award(P.h < .4 ? 'Carving bottom turn' : 'Carve', 150); P.carveT = -1.5; } } else P.carveT = Math.min(0, P.carveT + sdt);
+    // snap: △ near the top of the face swings the board round, back down towards the breaking part (as Kelly does)
+    if (pressed('triangle')) {
+      if (P.h > .7 && Math.sin(P.th) > .15) { P.snap = {t: 0, th0: P.th}; award(Math.abs(P.x - edge) < 2.5 ? 'Re-entry' : 'Snap', 750); }
+      else if (P.h > .35) { P.slide = .5; award('Tail slide', 300); }
+    }
+    if (P.snap) { const S = P.snap; S.t += sdt; const k = SS(S.t, 0, .45); P.th = S.th0 + (-.72 * Math.PI - S.th0) * k; P.s = Math.max(3, P.s - 6 * sdt); if (S.t > .45) { P.snap = null; P.land = .4; } }
+    if (P.slide > 0) { P.slide -= sdt; P.s = Math.max(2.5, P.s - 5 * sdt); }
+    // speed over the water: gravity along the face, the wave's push near the breaking part, pumping, stalling, drag
+    const slope = .35 + .5 * P.h, pocket = Math.exp(-(((P.x - edge + 1.5) / 3.5) ** 2)) * (P.h > .12 && P.h < .9 ? 1 : .4);
+    let a = -9.8 * slope * Math.sin(P.th) * .55 + pocket * 2.4 - .3 * (P.s - 6.5) - 2.2 * SS(edge - 6 - P.x, 0, 8); // out on the shoulder the wave has less push: it catches you up
+    if (I.y > 0) a += I.y * 2.6;                // pump
+    if (I.y < 0) a -= -I.y * 4.5;               // stall: drag a hand and sink the tail
+    if (P.h < .06) a -= 1.5;                    // the flats bog you down
+    if (I.circle) { P.grabT += sdt; a -= .5; } else P.grabT = 0;
+    P.s = CL(P.s + a * sdt, .5, 13);
+    // move: along the wave relative to the breaking part (which peels at C), and up/down the face
+    P.x += (C - P.s * Math.cos(P.th)) * sdt; P.h += P.s * Math.sin(P.th) / FACE_L * sdt;
+    if (P.h < 0) { P.h = 0; if (Math.sin(P.th) < 0) P.th *= .85; }
+    if (P.h > .97) { P.h = .97;
+      if (Math.sin(P.th) > .35 && I.cross && P.s > 5) { P.air = {t: 0, rot: 0, grab: 0}; P.airV = P.s * Math.sin(P.th) * .55; P.airH = .05; P.trick = 'Air!'; }
+      else if (Math.sin(P.th) > 0) { P.th = -P.th * .5; P.s *= .75; award('Off the lip', 250); }
+    }
+    P.land = Math.max(0, P.land - sdt);
+    // the barrel
+    const inTube = waveKind === 'barrel' && P.x > -2.2 && P.x < .8 && P.h > .2 && P.h < .62;
+    if (inTube) { P.tube += sdt; if (P.tube > .5 && Math.floor(P.tube * 2) !== Math.floor((P.tube - sdt) * 2)) award('Tube ride ' + P.tube.toFixed(1) + ' s', 200); } else P.tube = 0;
+    // wipeouts: buried by the whitewater, or stalled out
+    if (P.x > edge + (waveKind === 'barrel' ? 2.2 : 3.5)) wipeout('Wipeout! Caught by the whitewater');
+    P.slow = P.s < 1.2 ? P.slow + sdt : 0; if (P.slow > 1.2) wipeout('Bogged down — keep your speed up');
+    if (P.x < edge - 28) { P.s = Math.min(P.s, 5); P.trick = 'Too far out on the shoulder — turn back'; }
+    // body position for what you're doing
+    P.pose = P.snap ? (P.snap.t < .2 ? 'turn' : 'follow') : P.land > 0 ? 'land' : P.slide > 0 ? 'snap' : I.cross ? 'drop' : I.circle ? 'drop'
+      : carve ? (P.h < .4 ? 'bottom' : 'cutback') : P.h > .62 && Math.sin(P.th) > .25 ? 'reach' : I.y > .3 ? (Math.floor(T * 3) % 2 ? 'pumpUp' : 'pumpDown')
+      : I.y < -.3 ? 'ride' : Math.abs(I.x) > .5 && P.h < .35 ? 'bottom' : 'trim';
+    P.spinVis = 0;
+    P.ride += sdt; if (Math.floor(P.ride) !== Math.floor(P.ride - sdt)) P.score += Math.round(10 * pocket + 2);
+  }
+  P.x = CL(P.x, XS + 2, XE - 2); P.h = CL(P.h, 0, .97);
+  // the rendered line: recent history plus a short prediction ahead, so the board, body lead and camera work as for the expert
+  ride.pop();
+  if (T - P.lastPush >= .05) { ride.push(playKF(T)); P.lastPush = T; while (ride.length > 80) ride.shift(); }
+  else ride[ride.length - 1] = playKF(ride[ride.length - 1].t);
+  const vx = C - P.s * Math.cos(P.th), vh = P.s * Math.sin(P.th) / FACE_L, ahead = .2;
+  ride.push({...playKF(T + ahead), x: P.x + vx * ahead * (P.air || P.wipe ? 1 : 1), h: CL(P.h + vh * ahead * (P.air ? 0 : 1), 0, .97)});
+}
+function playHud() {
+  $('phase').textContent = 'Score'; $('pct').textContent = PLAY.score;
+  $('move').textContent = PLAY.trick || ' ';
+  $('where').textContent = PLAY.wipe > 0 ? '' : (PLAY.air ? 'In the air' : PLAY.tube > 0 ? 'In the barrel' : PLAY.h > .7 ? 'Top of the face' : PLAY.h < .25 ? 'Bottom of the wave' : 'On the face') + ' · ' + PLAY.s.toFixed(1) + ' m/s';
+  $('bar').style.width = CL(PLAY.s / 12 * 100, 0, 100) + '%'; $('bar').style.background = 'var(--acc)';
+  $('cue').textContent = 'Stick: steer (up pump, down stall) · ✕ hold: crouch, air at the lip · □ carve · ○ grab · △ snap at the top';
+}
+function startPlay() {
+  mode = 'play'; $('start').style.display = 'none'; me.show(true); ghost.show(false);
+  document.body.classList.add('playing'); view = 'line'; setViewLabel();
+  speed = Math.max(speed, .6); $('speed').value = speed; $('speedv').textContent = speed.toFixed(2) + '×';
+  $('playbtn').textContent = 'Watch the expert'; playReset();
+}
+function stopPlay() {
+  document.body.classList.remove('playing'); ghost.show(true); mode = 'demo'; $('playbtn').textContent = 'Ride it yourself';
+  ride = makeRide(seed); restart();
+}
+// On-screen pad (shown in play mode on touch screens and in portrait / the phone frame)
+{
+  const stick = $('stick'), knob = $('knob'); let sid = null;
+  const setStick = e => { const r = stick.getBoundingClientRect(), R = r.width / 2; let dx = (e.clientX - r.left - R) / R, dy = (e.clientY - r.top - R) / R; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+    touchPad.x = Math.abs(dx) > .15 ? dx : 0; touchPad.y = Math.abs(dy) > .15 ? -dy : 0; knob.style.transform = `translate(${dx * R * .55}px,${dy * R * .55}px)`; };
+  const cap = (el, id) => { try { el.setPointerCapture(id); } catch (err) {} };
+  stick.addEventListener('pointerdown', e => { sid = e.pointerId; cap(stick, sid); setStick(e); e.preventDefault(); });
+  stick.addEventListener('pointermove', e => { if (e.pointerId === sid) setStick(e); });
+  const endStick = e => { if (e.pointerId !== sid) return; sid = null; touchPad.x = touchPad.y = 0; knob.style.transform = ''; };
+  stick.addEventListener('pointerup', endStick); stick.addEventListener('pointercancel', endStick);
+  document.querySelectorAll('#pad [data-b]').forEach(btn => {
+    const k = btn.dataset.b, on = v => e => { touchPad[k] = v; btn.classList.toggle('on', v); if (v) { cap(btn, e.pointerId); e.preventDefault(); } };
+    btn.addEventListener('pointerdown', on(true)); btn.addEventListener('pointerup', on(false)); btn.addEventListener('pointercancel', on(false));
+  });
+  $('padmenu').onclick = () => document.body.classList.toggle('showctrl');
+  if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
+}
+$('play').onclick = startPlay;
+$('playbtn').onclick = () => mode === 'play' ? stopPlay() : startPlay();
+
 window.__shapes = () => Object.fromEntries(Object.keys(SHAPE).map(n => { const o = {}; for (const k in SHAPE[n]) o[k] = SHAPE[n][k].clone(); const p = fromShape(o, LOOK[n] || 0); return [n, Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v.toArray()]))]; }));
 const VIEWS = {beach: 'from the beach', line: 'chase cam', back: 'behind you', free: 'drag to rotate'};
 $('view').onclick = e => { const ks = Object.keys(VIEWS); view = ks[(ks.indexOf(view) + 1) % ks.length]; e.target.textContent = 'View: ' + VIEWS[view]; };
@@ -1199,7 +1389,7 @@ $('phonebtn').onclick = e => { const on = document.body.classList.toggle('phone'
 $('phonebtn').setAttribute('aria-pressed', document.body.classList.contains('phone'));
 $('newwave').onclick = () => { seed = Math.floor(Math.random() * 1e6); buildWave(Math.random() < .5 ? 'barrel' : 'crumble'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind]; toast('New wave · ' + WNAME[waveKind].toLowerCase()); };
 $('wtype').onclick = () => { buildWave(waveKind === 'barrel' ? 'crumble' : 'barrel'); ride = makeRide(seed); restart(); $('wtype').textContent = WNAME[waveKind]; };
-addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Go'); } });
+addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body && mode !== 'play') { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Go'); } });
 window.__dbg = () => { const w = v => ghostG.localToWorld(v.clone()).toArray().map(x => +x.toFixed(3)); const b = new THREE.Vector3(); boardMesh.getWorldPosition(b); return {rig: rig.position.toArray().map(x => +x.toFixed(2)), board: b.toArray().map(x => +x.toFixed(2)), lAn: w(window.__gp.lAn), rAn: w(window.__gp.rAn), hipM: w(window.__gp.hipM), ghostGrot: ghostG.rotation.toArray().slice(0,3).map(x=>+x.toFixed(2)), bodyRot: body.rotation.toArray().slice(0,3).map(x=>+x.toFixed(2)), J: Object.fromEntries(['lSh','rSh','lWr','rWr','lHip','rHip','lEl','rEl'].map(k => [k, w(window.__gp[k])]))}; };
 window.__surf = {setView: v => view = v, wave: k => { buildWave(k); ride = makeRide(seed); restart(); }, get state() { return {turn: window.__turn, T, key: holding && holding.key, nextKey, match, results: results.length, mode, rail}; }, ride: () => ride, setT: t => { T = t; holding = null; nextKey = keyList().findIndex(k => k.t > t); if (nextKey < 0) nextKey = keyList().length; }, pause: v => paused = v};
 }
