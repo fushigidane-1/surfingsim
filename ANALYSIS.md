@@ -218,3 +218,51 @@ Luke's notes on v17: the surfer seemed to go from moving forwards over the water
 2. For each time, seek the video, draw the frame to a canvas, and `postMessage({type:'frame', t, url: canvas.toDataURL('image/jpeg', .92)})` to the iframe. Wait for its `{type:'done', t, res}` reply and store it.
 3. Make contact sheets, label the frames, and run the board-frame and median steps above. The code for steps 3–4 is `tools/board_frame.js`.
 4. Paste the resulting entries into `CAPTURED` in the game file, then check them with `tools/feat.js` and screenshots.
+
+
+## Surf spots: Angourie Point (v20)
+
+The game can now model more than one surf spot. Snapper Rocks stays as it was. Angourie Point is the first "digital twin".
+
+**Sources:**
+- **Satellite imagery:** Google Maps satellite view around 29.483° S, 153.366° E.
+- **Drone and water footage:** "Australia has 21 Surfing Reserves, this is no. 2." by Raw Surfing (YouTube `gjm_fLT4Sao`), sampled every 4.5 s. Frames 7.5 s and 66 s are aerial shots of the whole point; 34.5 s, 70.5–84 s and 93 s show the wave from close up.
+- **Surf guides:** Surfline, Wikipedia, NSW Government (Visit NSW), Beachsafe, Wannasurf and surf-forecast.com.
+
+**What the spot is:**
+- **The break:** a right-hand point break. It wraps round the tip of a small east-south-east-facing rocky headland, joined to the coast by a thin sandy neck, and peels north-west along the headland's boulder-lined north edge into a small, steep sandy bay. A rock shelf runs north towards Spookys.
+- **Swell and wind:** it works on north-east to south-east swells, and is fast and hollow on east to north-east swells. Offshore winds are from the south-west. It is good at head high to double overhead and holds about 3–4 m.
+
+**What the satellite image shows:**
+- The surf line runs about 230 m from the tip of the point to the bay, following the rock edge about 15–40 m off it.
+- The crests bend round the tip (refraction) and then lie roughly parallel to the headland's north edge.
+- A shallow boulder and reef shelf sits between the breaking line and the land.
+- At the 100 m scale bar, the headland is about 200 m across.
+
+**What the footage shows:**
+- The waves peel along a curved line that follows the boulders, so the breaking line is concave towards the land.
+- Sets wrap round the tip in concentric arcs.
+- On the day filmed, faces were about 1.5–2× a crouched surfer's height, steep and throwing, with thick lips and barrel sections.
+- The headland is a low grassy knoll with a boulder apron and pandanus.
+
+**How v20 builds it:**
+- **Spots:** each spot (`SPOTS` in the game file) has a bend radius `R`, a height scale `hs`, a peel speed `C` and its own land.
+- **Bend:** the wave is still built straight. Then every vertex of the wave, foam, lip curtain, rider position, board normal and peel direction is bent round a centre `R` metres towards the shore (`bendV`). Further down the line, the breaking line curves towards the land, as it does on a point. The rider's motion, the board's direction over the water and the peel all use the bent surface, so the physics and the expert's line still hold.
+- **Angourie values:** `R` = 140 m (fitted by eye to the curve in the satellite image and drone shots), `hs` = 1.2 (faces about 3 m, a bit bigger than the Snapper day), `C` = 7 m/s (it is a fast point). The wave is barrelling by default (east to north-east swell).
+- **The land, laid out in the wave's straight frame and bent with it:**
+  - a boulder shelf just inside the trough along the headland;
+  - a rock face climbing about 9 m to a grassy plateau with scattered clumps;
+  - the tip of the point running out across where the wave starts, so the whitewater runs back to it;
+  - the rocks giving way down the line (more than about 25–50 m from the breaking part) to a sandy bay backed by dunes and bush.
+  - There are about 900 boulders (instanced) and about 400 bushes.
+- **Whitewater:** on a point, it runs 40 m back towards the tip, against 26 m at Snapper.
+- **Camera:** the long-lens camera stands up on the shore, 34 m high, looking down over the rocks.
+- **Choosing a spot:** use the "Spot" button, or open the page with `#angourie`.
+
+**Not modelled yet:**
+- several waves per set;
+- the inside "life and death" rock section at the end of the ride;
+- Spookys;
+- the left on the south side of the point;
+- tide;
+- how the wave's shape changes with swell direction, which is more hollow the more northerly the swell.

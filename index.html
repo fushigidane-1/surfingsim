@@ -80,7 +80,7 @@ body.playing .parts,body.playing .steps,body.playing .stats,body.playing #wait{d
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v19</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v20</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -104,6 +104,7 @@ body.playing .parts,body.playing .steps,body.playing .stats,body.playing #wait{d
   <button class="alt" id="wtype">Barrelling</button>
   <button class="alt" id="phonebtn" aria-pressed="false">Phone frame</button>
   <button class="alt" id="playbtn">Ride it yourself</button>
+  <button class="alt" id="spot">Spot: Snapper Rocks</button>
 </div>
 
 <div id="pad">
@@ -394,7 +395,21 @@ const SPIN_SIGN = 1, LEAD_K = .9, LEAD_SIGN = 1;
 // Which way the board is heading at time t (rad; regular-foot frame, before mirroring), from the path's velocity over the water
 function headingAt(t) { const e = .03, a = pathAt(t - e), b = pathAt(t + e), pa = surfPt(a.x, a.h), pb = surfPt(b.x, b.h);
   return Math.atan2((pb.z - pa.z) / (2 * e), -((pb.x - pa.x) / (2 * e) - C)); }
-const C = 6; // how fast the wave peels along the beach, m/s
+let C = 6; // how fast the wave peels along the beach, m/s (set per surf spot)
+// ---------- Surf spots ----------
+// The wave is built straight (x along the wave, z towards the shore). A spot can bend it round a point (radius R, metres:
+// the breaking line curves towards the land the further down the line it goes, as a point break wraps), scale its height,
+// set its peel speed and add the land around it.
+const SPOTS = {
+  snapper: {name: 'Snapper Rocks', R: Infinity, hs: 1, C: 6, kind: 'barrel'},
+  // Angourie Point, NSW (29.48 S, 153.37 E): a right-hand point break that wraps round a boulder-lined headland and
+  // peels north-west along its rock edge into a small bay. Fast, powerful, hollow on E-NE swells; good at head high to
+  // double overhead. Measured from satellite imagery and drone footage (see ANALYSIS.md).
+  angourie: {name: 'Angourie Point', R: 140, hs: 1.2, C: 7, kind: 'barrel'},
+};
+let spot = /angourie/i.test(location.hash) ? 'angourie' : 'snapper', SPOT_R = SPOTS[spot].R, SPOT_HS = SPOTS[spot].hs; C = SPOTS[spot].C;
+function bendV(v) { v.y *= SPOT_HS; if (!isFinite(SPOT_R)) return v; const r = SPOT_R - v.z, f = v.x / SPOT_R; v.x = r * Math.sin(f); v.z = SPOT_R - r * Math.cos(f); return v; }
+const bendA = (x, y, z) => { const v = bendV(V(x, y, z)); return [v.x, v.y, v.z]; };
 function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 // Build one ride: the surfer stays in the pocket and does each move where it belongs on the wave
 function makeRide(seed, kind = waveKind) {
@@ -579,7 +594,7 @@ function strip(P0, P1, P2, NR, isA) {
       const z = pt.x;
       if (prev) arc += Math.hypot(z - prev[0], y - prev[1]);
       prev = [z, y];
-      pos.push(x, y, z); uv.push(x / 4, arc / 2.5);
+      pos.push(...bendA(x, y, z)); uv.push(x / 4, arc / 2.5);
       const brk = Math.min(1, Math.max(0, c - 1));
       if (isA) {
         const spill = waveKind === 'crumble' ? SS(c, .7, 1) * SS(t, .78 - .3 * SS(c, .7, 1.1), .86) : SS(c, .8, 1) * SS(t, .94, 1);
@@ -620,7 +635,7 @@ const colAt = (x, t) => {
 };
 function makePuffs(list) {
   const n = list.length, base = new Float32Array(n * 3), seed = new Float32Array(n * 4);
-  list.forEach((p, i) => { base.set([p.b.x, p.b.y, p.b.z], i * 3); seed.set([Math.random(), p.size, p.kind, p.rate], i * 4); });
+  list.forEach((p, i) => { base.set(bendA(p.b.x, p.b.y, p.b.z), i * 3); seed.set([Math.random(), p.size, p.kind, p.rate], i * 4); });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(base, 3));
   g.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
@@ -675,8 +690,8 @@ colsA.length = 0; tips.length = 0;
 strip(PA0, PA1, PA2, NA, true);
 strip(PB0, PB1, PB2, NB, false);
 const puffList = [];
-for (let k = 0; k < 2600; k++) { // the whitewater pile, from just behind the pocket back along the broken wave
-  const x = (kind === 'barrel' ? 1.2 : -.5) + Math.pow(Math.random(), 1.6) * 26, c = curlAt(x); if (c < 1.02) continue; // on a barrel the foam ball sits at the back of the tube, leaving it open
+for (let k = 0; k < (isFinite(SPOT_R) ? 3600 : 2600); k++) { // the whitewater pile, from just behind the pocket back along the broken wave (on a point, all the way back to the tip)
+  const x = (kind === 'barrel' ? 1.2 : -.5) + Math.pow(Math.random(), 1.6) * (isFinite(SPOT_R) ? 40 : 26), c = curlAt(x); if (c < 1.02) continue; // on a barrel the foam ball sits at the back of the tube, leaving it open
   const front = .4 + .6 * SS(x, 0, 6); // the leading edge of the whitewater is a low bore (Kelly lands in it and stays visible); it builds behind
   const b = colAt(x, .12 + Math.random() * .62 * front); b.y += .1;
   puffList.push({b, size: (.7 + Math.random() * 1.1 * Math.min(1, c - .9)) * front, kind: 0, rate: .35 + Math.random() * .4});
@@ -703,7 +718,7 @@ if (kind === 'barrel') {
     const x = -.9 + 4.5 * i / NXC, top = colAt(x, .97), bot = V(x, .03, top.z + .15 * Math.min(1, curlAt(x)));
     for (let j = 0; j <= NR; j++) {
       const t = j / NR, p = top.clone().lerp(bot, t); p.z += Math.sin(t * Math.PI) * .12 * Math.min(1, curlAt(x)); // carries on the lip's curve
-      pos.push(p.x, p.y, p.z); uv.push(x / 2 + (i / NXC) * 10, t); edge.push(Math.min(1, i / 8, (NXC - i) / 8));
+      pos.push(...bendA(p.x, p.y, p.z)); uv.push(x / 2 + (i / NXC) * 10, t); edge.push(Math.min(1, i / 8, (NXC - i) / 8));
     }
   }
   for (let i = 0; i < NXC; i++) for (let j = 0; j < NR; j++) { const a = i * (NR + 1) + j, b = a + NR + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
@@ -725,6 +740,79 @@ if (kind === 'barrel') {
 }
 }
 buildWave('barrel');
+// ---------- The land around a spot ----------
+// Angourie, laid out in the wave's straight frame (x along the wave, + towards the point; z towards the shore), then
+// bent round the point with the wave. From satellite imagery: a boulder shelf lines the inside of the wave the whole
+// way; above it a steep rocky edge climbs to the grassy headland (roughly 10 m), whose tip the wave wraps round; down
+// the line the rocks give way to a short, steep sandy bay backed by dunes and bush.
+const landGroup = new THREE.Group(); world.add(landGroup);
+let landH = () => -5;
+function hash2(x, z) { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); }
+function vnoise(x, z) { const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, u = fx * fx * (3 - 2 * fx), w = fz * fz * (3 - 2 * fz);
+  const a = hash2(xi, zi), b = hash2(xi + 1, zi), c = hash2(xi, zi + 1), d = hash2(xi + 1, zi + 1); return a + (b - a) * u + (c - a) * w + (a - b - c + d) * u * w; }
+function buildScenery(key) {
+  for (const o of [...landGroup.children]) { landGroup.remove(o); o.geometry && o.geometry.dispose(); }
+  landH = () => -5;
+  if (key !== 'angourie') return;
+  const coastZ = x => 17.5 - SS(x, 26, 46) * 36 + (vnoise(x * .15, 3) - .5) * 1.5;     // the shore; at the tip of the point the rocks run out across where the wave starts
+  const rocky = x => SS(x, -48, -22);                                                          // 1 along the headland, 0 in the bay
+  const H = (x, z) => {
+    const d = z - coastZ(x), r = rocky(x), n = vnoise(x * .2, z * .2) - .5, n2 = vnoise(x * .6, z * .6) - .5;
+    if (d < 0) return -1.2 + d * .2;
+    const head = d < 7 ? -.3 + d * .18 + n2 * .9 : d < 16 ? .96 + (d - 7) * .95 + n * 1.5 : 9.5 + n * 1.6 + SS(d, 40, 90) * 2;   // shelf, rock face, plateau
+    const bay = d < 14 ? d * .13 + n2 * .1 : 1.8 + (d - 14) * .22 + n * 1.2;                                                         // sand beach, then dunes and bush
+    return head * r + Math.min(bay, 8) * (1 - r);
+  };
+  landH = (x, z) => H(x, z) * SPOT_HS;
+  // terrain
+  const X0 = -125, X1 = 95, Z0 = -26, Z1 = 140, DX = 1.6, nx = Math.round((X1 - X0) / DX), nz = Math.round((Z1 - Z0) / DX);
+  const pos = [], col = [], idx = [];
+  const ROCK = [.3, .27, .24], ROCK2 = [.2, .19, .18], GRASS = [.37, .5, .24], SAND = [.86, .79, .62], BUSH = [.2, .33, .18];
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+    const x = X0 + i * DX, z = Z0 + j * DX, y = H(x, z), d = z - coastZ(x), r = rocky(x);
+    const slope = Math.abs(H(x, z + .8) - H(x, z - .8)) / 1.6;
+    let c = r > .5 ? (d < 16 ? mix(ROCK2, ROCK, vnoise(x * .9, z * .9)) : mix(GRASS, ROCK, SS(slope, .3, .8))) : (d < 14 ? SAND : mix(SAND, BUSH, SS(d, 14, 22)));
+    if (y < 0) c = mix(c, [.12, .2, .2], SS(-y, 0, 1));
+    const sh = .85 + vnoise(x * .35, z * .35) * .3; c = c.map(v => v * sh);
+    pos.push(...bendA(x, y, z)); col.push(...c);
+  }
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + nx + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  landGroup.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({vertexColors: true, roughness: .95, flatShading: true})));
+  // boulders along the inside of the wave and round the tip ("boulder-lined"; the "life and death" rocks at the end)
+  const NB_ = 900, rg = new THREE.IcosahedronGeometry(1, 0), rm = new THREE.MeshStandardMaterial({roughness: .9, flatShading: true});
+  const rocks = new THREE.InstancedMesh(rg, rm, NB_), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), cc = new THREE.Color();
+  let k = 0;
+  for (let tries = 0; tries < 6000 && k < NB_; tries++) {
+    const x = -55 + Math.random() * 115, r = rocky(x); if (Math.random() > r) continue;
+    const z = coastZ(x) - 1.5 + Math.random() * 9, s = (.3 + Math.pow(Math.random(), 2) * 1.0) * (z - coastZ(x) < 0 ? .8 : 1);
+    const p = bendV(V(x, H(x, z) * .6 + s * .15, z)); p.x *= 1;
+    q.setFromEuler(e3.set(Math.random() * 3, Math.random() * 3, Math.random() * 3));
+    m4.compose(p, q, V(s * (.8 + Math.random() * .5), s * (.55 + Math.random() * .4), s * (.8 + Math.random() * .5)));
+    rocks.setMatrixAt(k, m4); rocks.setColorAt(k, cc.setRGB(.22 + Math.random() * .12, .2 + Math.random() * .09, .17 + Math.random() * .07)); k++;
+  }
+  rocks.count = k; landGroup.add(rocks);
+  // pandanus and coastal bush on the headland, banksia scrub and bush behind the bay
+  const NT = 420, tg = new THREE.IcosahedronGeometry(1, 1), tm = new THREE.MeshStandardMaterial({roughness: 1, flatShading: true});
+  const trees = new THREE.InstancedMesh(tg, tm, NT); k = 0;
+  for (let tries = 0; tries < 4000 && k < NT; tries++) {
+    const x = -120 + Math.random() * 200, z = coastZ(x) + 14 + Math.random() * 110, d = z - coastZ(x), r = rocky(x);
+    if (r > .5 ? (Math.random() > .35 || d < 55) : d < 22) continue;   // the headland is mostly grass with clumps; the bay is backed by bush
+    const s = 1.4 + Math.random() * 2.2, p = bendV(V(x, H(x, z) + s * .7, z));
+    m4.compose(p, q.identity(), V(s, s * (.8 + Math.random() * .5), s)); trees.setMatrixAt(k, m4);
+    trees.setColorAt(k, cc.setRGB(.13 + Math.random() * .08, .24 + Math.random() * .1, .12 + Math.random() * .05)); k++;
+  }
+  trees.count = k; landGroup.add(trees);
+}
+function setSpot(key) {
+  spot = key; const S = SPOTS[key]; SPOT_R = S.R; SPOT_HS = S.hs; C = S.C;
+  buildWave(S.kind); buildScenery(key); ride = makeRide(seed); restart();
+  $('spot').textContent = 'Spot: ' + S.name; $('wtype').textContent = WNAME[waveKind];
+  history.replaceState(null, '', key === 'snapper' ? location.pathname + location.search : '#' + key);
+  toast(S.name);
+}
+buildScenery(spot);
 
 
 // A point on the face: x along the wave (+ = towards the curl), h = 0 bottom of the face .. 1 just under the lip
@@ -1118,11 +1206,12 @@ function frame(now) {
 
   // The surfer rides a set line: position on the wave, board direction and rail all come from the path
   const dir = goofy ? -1 : 1;
-  const W = (x, h) => { const p = surfPt(x, h); p.x *= dir; return p; };
+  const W = (x, h) => { const p = bendV(surfPt(x, h)); p.x *= dir; return p; };
   const pa = pathAt(T), e = .03;
   const p0 = pathAt(T - e), p1 = pathAt(T + e), p2 = pathAt(T + 2 * e);
   const pos = W(pa.x, pa.h);
-  const vel = (a, b) => W(b.x, b.h).sub(W(a.x, a.h)).divideScalar(2 * e).add(V(-C * dir, 0, 0));
+  const peelDir = W(pa.x + .3, pa.h).sub(W(pa.x - .3, pa.h)).normalize(); // along the wave, towards the curl (bends round the point)
+  const vel = (a, b) => W(b.x, b.h).sub(W(a.x, a.h)).divideScalar(2 * e).addScaledVector(peelDir, -C);
   const v0 = vel(p0, p1), v1 = vel(pa, p2);
   // The board points where it's going, but it can't flick round instantly when it nearly stops at the lip: its
   // direction is the speed-weighted average of where it's heading over the surrounding ~0.4 s, so the pivot spreads out
@@ -1130,7 +1219,7 @@ function frame(now) {
   const nose = (() => { const sum = V(0, 0, 0);
     for (let k = -4; k <= 4; k++) { const tk = T + k * .05, a = pathAt(tk - e), b = pathAt(tk + e); sum.addScaledVector(vel(a, b), Math.exp(-((k / 2.5) ** 2))); }
     return sum.lengthSq() > 1e-6 ? sum.normalize() : v0.clone().normalize(); })();
-  const n = (() => { const tg = surfPt(pa.x, pa.h + .02).sub(surfPt(pa.x, pa.h - .02)); return V(0, -tg.z, tg.y).normalize(); })();
+  const n = (() => { const tu = W(pa.x, pa.h + .02).sub(W(pa.x, pa.h - .02)); return peelDir.clone().multiplyScalar(dir).cross(tu).normalize(); })();
   // At the lip Kelly swings the board round until the nose points back at the breaking part (measured: the nose turns
   // ~180° in ~0.6 s), more than the path's direction alone gives: 'spin' adds that swing, about the face's normal
   const spin = at(T, k => ({s: k.spin || 0})).s;
@@ -1176,7 +1265,7 @@ function frame(now) {
   const orbitOff = V(Math.sin(orbit.yaw) * Math.cos(orbit.pitch), Math.sin(orbit.pitch), Math.cos(orbit.yaw) * Math.cos(orbit.pitch)).multiplyScalar(orbit.dist);
   const cp = view === 'free' ? (() => { const c = rig.position.clone().add(V(0, 1, 0)).add(orbitOff); c.y = Math.max(c.y, .8); return c; })()
     : view === 'line' ? rig.position.clone().addScaledVector(off, 4.6).setY(rig.position.y * .45 + 1.25)
-    : view === 'beach' ? V(rig.position.x + dir * 3, 4.2, 58) // filmed from the rocks on a long lens, like the footage
+    : view === 'beach' ? (() => { const land = spot !== 'snapper', b = bendV(V(pa.x + 3, (land ? 34 : 4.2) / SPOT_HS, land ? 80 : 58)); b.x *= dir; return b; })() // filmed from the shore on a long lens, like the footage
     : rig.position.clone().add(V(0, 2.2, 5.2));
   const lookT = view === 'free' ? V(0, 1, 0) : view === 'line' ? off.clone().multiplyScalar(-3).add(V(0, 1.0, 0)) : view === 'beach' ? V(dir * (window.__look ?? 1.2), .9 - rig.position.y * .35, 0) : V(0, 1.4, -2);
   let fov = view === 'beach' ? (window.__fov || 6.5) : view === 'free' ? 45 : 55; // long lens from the beach
@@ -1185,8 +1274,8 @@ function frame(now) {
     fov = Math.min(view === 'beach' ? 24 : 95, 2 * Math.atan(Math.tan(hf / 2) / cam.aspect) * 180 / Math.PI);
   }
   if (Math.abs(cam.fov - fov) > .01) { const jump = Math.abs(cam.fov - fov) > 5; cam.fov = fov; cam.updateProjectionMatrix(); if (jump) cam.position.copy(cp); }
-  waterMat.uniforms.uNear.value = view === 'beach' ? 90 : 40; waterMat.uniforms.uFar.value = view === 'beach' ? 320 : 140;
-  scene.fog.near = view === 'beach' ? 90 : 40; scene.fog.far = view === 'beach' ? 320 : 140;
+  const fogN = view === 'beach' ? 90 : view === 'free' ? 40 + orbit.dist : 40, fogF = view === 'beach' ? 320 : view === 'free' ? 140 + 2.5 * orbit.dist : 140;
+  waterMat.uniforms.uNear.value = fogN; waterMat.uniforms.uFar.value = fogF; scene.fog.near = fogN; scene.fog.far = fogF;
   if (view === 'free') { cam.position.copy(cp); camLook.copy(rig.position).add(lookT); }
   else { cam.position.lerp(cp, Math.min(1, dt * 2.2)); camLook.lerp(rig.position.clone().add(lookT), Math.min(1, dt * 3)); }
   cam.lookAt(camLook);
@@ -1214,11 +1303,11 @@ canvas.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   if (ptrs.size === 1) { orbit.yaw -= (e.clientX - p[0]) * .006; orbit.pitch = CL(orbit.pitch + (e.clientY - p[1]) * .005, .05, 1.45); }
   ptrs.set(e.pointerId, [e.clientX, e.clientY]);
-  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) orbit.dist = CL(orbit.dist * pinch0 / d, 2.5, 60); pinch0 = d; }
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) orbit.dist = CL(orbit.dist * pinch0 / d, 2.5, 200); pinch0 = d; }
 });
 const ptrUp = e => { ptrs.delete(e.pointerId); pinch0 = 0; };
 canvas.addEventListener('pointerup', ptrUp); canvas.addEventListener('pointercancel', ptrUp);
-canvas.addEventListener('wheel', e => { e.preventDefault(); if (view !== 'free') { view = 'free'; setViewLabel(); } orbit.dist = CL(orbit.dist * Math.exp(e.deltaY * .001), 2.5, 60); }, {passive: false});
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (view !== 'free') { view = 'free'; setViewLabel(); } orbit.dist = CL(orbit.dist * Math.exp(e.deltaY * .001), 2.5, 200); }, {passive: false});
 window.__orbit = orbit;
 
 // ---------- Play mode: ride the wave yourself, with Kelly Slater's Pro Surfer controls ----------
@@ -1227,7 +1316,7 @@ window.__orbit = orbit;
 // ○ = grab (rail grab on the face, grab in the air). △ at the top of the face = snap; elsewhere = tail slide.
 // L1/R1 or the stick spin you in the air. R2 = change camera. Start = pause.
 // Works with the keyboard, a Bluetooth/USB game pad (standard mapping) and the on-screen pad.
-const FACE_L = 3.2;                 // metres along the face from the trough to the lip
+const FACE_L = 3.2;                 // metres along the face from the trough to the lip (times the spot's height)
 const kbd = new Set();
 const touchPad = {x: 0, y: 0, cross: false, square: false, circle: false, triangle: false};
 addEventListener('keydown', e => { if (mode !== 'play') return; kbd.add(e.code); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
@@ -1313,7 +1402,7 @@ function playStep(sdt) {
     if (I.circle) { P.grabT += sdt; a -= .5; } else P.grabT = 0;
     P.s = CL(P.s + a * sdt, .5, 13);
     // move: along the wave relative to the breaking part (which peels at C), and up/down the face
-    P.x += (C - P.s * Math.cos(P.th)) * sdt; P.h += P.s * Math.sin(P.th) / FACE_L * sdt;
+    P.x += (C - P.s * Math.cos(P.th)) * sdt; P.h += P.s * Math.sin(P.th) / (FACE_L * SPOT_HS) * sdt;
     if (P.h < 0) { P.h = 0; if (Math.sin(P.th) < 0) P.th *= .85; }
     if (P.h > .97) { P.h = .97;
       if (Math.sin(P.th) > .35 && I.cross && P.s > 5) { P.air = {t: 0, rot: 0, grab: 0}; P.airV = P.s * Math.sin(P.th) * .55; P.airH = .05; P.trick = 'Air!'; }
@@ -1339,7 +1428,7 @@ function playStep(sdt) {
   ride.pop();
   if (T - P.lastPush >= .05) { ride.push(playKF(T)); P.lastPush = T; while (ride.length > 80) ride.shift(); }
   else ride[ride.length - 1] = playKF(ride[ride.length - 1].t);
-  const vx = C - P.s * Math.cos(P.th), vh = P.s * Math.sin(P.th) / FACE_L, ahead = .2;
+  const vx = C - P.s * Math.cos(P.th), vh = P.s * Math.sin(P.th) / (FACE_L * SPOT_HS), ahead = .2;
   ride.push({...playKF(T + ahead), x: P.x + vx * ahead * (P.air || P.wipe ? 1 : 1), h: CL(P.h + vh * ahead * (P.air ? 0 : 1), 0, .97)});
 }
 function playHud() {
@@ -1377,6 +1466,8 @@ function stopPlay() {
   if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
 }
 $('play').onclick = startPlay;
+$('spot').onclick = () => { const ks = Object.keys(SPOTS); setSpot(ks[(ks.indexOf(spot) + 1) % ks.length]); };
+if (spot !== 'snapper') setSpot(spot);
 $('playbtn').onclick = () => mode === 'play' ? stopPlay() : startPlay();
 
 window.__shapes = () => Object.fromEntries(Object.keys(SHAPE).map(n => { const o = {}; for (const k in SHAPE[n]) o[k] = SHAPE[n][k].clone(); const p = fromShape(o, LOOK[n] || 0); return [n, Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v.toArray()]))]; }));
