@@ -307,3 +307,7 @@ The game can now model more than one surf spot. Snapper Rocks stays as it was. A
 - **Speed over the water:** the wave frame moves along the coast, not along the crest. So the water speed is now subtracted along the coast direction (`coastDir`), and `headingAt` works in the coast's frame.
 - **Swell lines:** the Gerstner swell lines on the water are turned to lie square to the crests (`uSwell`).
 - **Snapper:** stays at 0°.
+
+## Fewer exposed rocks towards the cove (v23)
+
+The reef between the wave and Angourie Point Beach now sits mostly under water (about 0.45 m down), with only scattered heads breaking the surface, and it sinks further as it nears the cove. Boulders are mostly on the knob: the reef keeps about 15% of its old density, thinning out towards the cove and leaving none by the beach. The whitewater ribbon still surges over the submerged reef.
