@@ -311,3 +311,32 @@ The game can now model more than one surf spot. Snapper Rocks stays as it was. A
 ## Fewer exposed rocks towards the cove (v23)
 
 The reef between the wave and Angourie Point Beach now sits mostly under water (about 0.45 m down), with only scattered heads breaking the surface, and it sinks further as it nears the cove. Boulders are mostly on the knob: the reef keeps about 15% of its old density, thinning out towards the cove and leaving none by the beach. The whitewater ribbon still surges over the submerged reef.
+
+## A more natural beach (v24)
+
+In v23 the cove's beach was a flat, single-colour strip with straight edges. A uniform row of bush sat behind it, and there was a step where the knob met the cove.
+
+**What changed:**
+- **The waterline:** where the sand meets the water now wobbles along the shore (`shoreD`).
+- **The beach's shape:**
+  - it shelves gently under the water;
+  - a concave slope runs up to a berm about 2 m high;
+  - hummocky dunes rise behind the berm;
+  - the land then climbs gently into the hill behind, levelling off at about 9 m (`beachAt`).
+- **Colours:**
+  - a darker wet band at the water's edge;
+  - dry sand with faint drifts;
+  - patchy dune grass that thickens towards the vegetation line;
+  - the vegetation line wobbles too (`vegS`);
+  - scrub, then a dark bush floor.
+- **Vegetation:**
+  - low scrub grows in clumps and gaps along the top of the beach;
+  - behind it, taller, denser coastal bush of varied size and colour;
+  - 14 taller trees stand out of the bush.
+- **Swash:** lacy foam runs up the sand and back, with a wavy leading edge.
+- **The terrain itself:**
+  - smooth shading instead of flat facets;
+  - a 1.6 m grid;
+  - the knob slopes down into the cove instead of meeting it in a step;
+  - four smoothing passes remove seams where the nearest stretch of coast switches;
+  - boulders and plants sit on the smoothed ground.

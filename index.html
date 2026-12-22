@@ -80,7 +80,7 @@ body.playing .parts,body.playing .steps,body.playing .stats,body.playing #wait{d
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v23</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v24</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -829,38 +829,65 @@ function buildScenery(key) {
     for (let i = Math.max(0, bi - 8); i <= Math.min(NCS - 1, bi + 8); i++) { const d = (x - cx[i]) ** 2 + (z - cz[i]) ** 2; if (d < bd) { bd = d; bi = i; } }
     return [cl[bi], (x - cx[bi]) * NM[bi][0] + (z - cz[bi]) * NM[bi][1]];
   };
-  const zones = L => { const knob = SS(L, -115, -60), end = 1 - SS(L, -330, -270); return [knob, Math.max(0, 1 - knob - end), end]; };
-  const H = (x, z, L, d) => {
-    const [kn, rf, en] = zones(L), n = vnoise(x * .15, z * .15) - .5, n2 = vnoise(x * .5, z * .5) - .5;
-    if (d < 0) return Math.max(-6, (en > .5 ? -.4 + d * .06 : -.5 + d * .22) + n2 * .4);
-    const knob = d < 26 ? .25 + d * .035 + n2 * .6 + n * .4 : d < 52 ? 1.2 + (d - 26) * .34 + n * 1.2 : 10 + 2 * SS(d, 52, 100) + n * 1.4;   // platform, rocky slope, grassy top
-    const reef = d < 30 ? -.45 + Math.max(0, n2 + .25) * 1.1 * SS(L, -230, -150) + n * .3 : d < 44 ? -.3 + n2 * .2 : d < 74 ? .15 + (d - 44) * .08 : 2.5 + Math.min(12, (d - 74) * .22) + n * 2; // reef, wet gutter, cove sand, bush
-    const beach = d < 28 ? d * .08 + n2 * .05 : 2.2 + Math.min(10, (d - 28) * .2) + n * 1.5;
-    return knob * kn + reef * rf + beach * en;
+  const zones = L => { const knob = SS(L, -150, -60), end = 1 - SS(L, -330, -270); return [knob, Math.max(0, 1 - knob - end), end]; };
+  // The cove's beach: where the sand meets the water (d inland of the rocky waterline), wobbling along the shore
+  const shoreD = L => { const [, rf, en] = zones(L), w = (vnoise(L * .035, 11) - .5) * 2; return (40 + 7 * w) * rf / Math.max(.01, rf + en) * (rf + en > 0 ? 1 : 0) + (2 + 3 * w) * en / Math.max(.01, rf + en); };
+  const vegS = L => 26 + 12 * vnoise(L * .03, 5); // how far up the beach the bush starts
+  const SAND = [.87, .81, .65], WETS = [.58, .53, .42], DUNE = [.55, .57, .33], SCRUB = [.31, .38, .2], BUSHF = [.15, .22, .12];
+  const ROCK = [.27, .24, .21], ROCK2 = [.17, .16, .15], WET = [.11, .11, .11], GRASS = [.47, .48, .3], GRASS2 = [.36, .42, .24];
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  // a natural beach profile: gently shelving under the water, a concave swash slope up to a berm, hummocky dunes with
+  // patchy grass, then scrub and bush climbing the hill behind. s = metres inland of the sand's waterline.
+  const beachAt = (s, x, z, L) => {
+    const n = vnoise(x * .12, z * .12), n2 = vnoise(x * .45, z * .45), vs = vegS(L);
+    let y = s < 0 ? -.25 + s * .07 : Math.min(1.9, .06 * s + .004 * s * s);
+    y += SS(s, 14, vs) * (1.2 + 2.2 * n) + Math.min(9, Math.max(0, s - vs) * .16) * (.7 + .6 * n) + (n2 - .5) * .12;
+    const grass = SS(s, 12, vs) * SS(vnoise(x * .22, z * .22) + SS(s, vs - 8, vs) * .5, .38, .62);
+    let c = mix(WETS, SAND, SS(s, .5, 5));
+    c = c.map((v, i) => v * (.95 + .1 * n2));                    // ripples and drifts in the dry sand
+    c = mix(c, DUNE, grass); c = mix(c, SCRUB, SS(s, vs - 2, vs + 6)); c = mix(c, BUSHF, SS(s, vs + 6, vs + 20));
+    if (s < 0) c = mix(c, [.2, .3, .28], SS(-s, 0, 3));
+    return [y, c];
   };
+  const T = (x, z, L, d) => { // [height, colour] of the land
+    const [kn, rf, en] = zones(L), n = vnoise(x * .15, z * .15) - .5, n2 = vnoise(x * .5, z * .5) - .5, v = vnoise(x * .9, z * .9);
+    // the knob: flat platform, rocky slope, grassy crown
+    const yk = d < 0 ? Math.max(-6, -.5 + d * .22 + n2 * .4) : .25 + .035 * Math.min(d, 26) + n2 * .6 * (1 - SS(d, 30, 50)) + 9.5 * SS(d, 24, 60) + 2 * SS(d, 60, 100) + n * (.4 + 1.2 * SS(d, 26, 60));
+    const ck = mix(mix(ROCK2, ROCK, v), mix(GRASS, GRASS2, vnoise(x * .2, z * .2)), SS(d + n * 12, 36, 54));
+    // the cove and the beach at the end: reef (mostly awash), a gutter, then the beach
+    const ds = shoreD(L), s = d - ds, [yb, cb] = beachAt(s, x, z, L);
+    const reef = d < 0 ? Math.max(-6, -.5 + d * .22 + n2 * .4) : -.45 + Math.max(0, n2 + .25) * 1.1 * SS(L, -230, -150) * (1 - SS(d, 24, 32)) + n * .3 * (1 - SS(d, 24, 32));
+    const sea = (rf * reef + en * Math.max(-6, -.4 + Math.min(0, d) * .06)) / Math.max(.01, rf + en);
+    const yc = s < 0 ? Math.min(sea, yb) + (yb - Math.min(sea, yb)) * SS(s, -10, 0) : yb;
+    const cr = s < -4 ? mix(ROCK2, ROCK, v * .7) : cb;
+    const y = yk * kn + yc * (1 - kn);
+    let c = mix(cr, ck, kn);
+    if (y < .3 && kn > .3) c = mix(c, WET, SS(.3 - y, 0, .5));   // wet rock at the waterline
+    if (y < 0) c = mix(c, [.12, .22, .22], SS(-y, 0, 1.2));
+    return [y, c];
+  };
+  const H = (x, z, L, d) => T(x, z, L, d)[0];
   // terrain on a world grid round the coast
   let X0 = 1e9, X1 = -1e9, Z0 = 1e9, Z1 = -1e9;
   for (let i = 0; i < NCS; i += 4) for (const k of [-25, 160]) { const x = cx[i] + NM[i][0] * k, z = cz[i] + NM[i][1] * k; X0 = Math.min(X0, x); X1 = Math.max(X1, x); Z0 = Math.min(Z0, z); Z1 = Math.max(Z1, z); }
-  const DX = 2, nx = Math.ceil((X1 - X0) / DX), nz = Math.ceil((Z1 - Z0) / DX);
-  const pos = new Float32Array((nx + 1) * (nz + 1) * 3), col = new Float32Array(pos.length), idx = [], info = [];
-  const ROCK = [.27, .24, .21], ROCK2 = [.17, .16, .15], WET = [.11, .11, .11], GRASS = [.47, .48, .3], GRASS2 = [.36, .42, .24], SAND = [.86, .79, .62], BUSH = [.13, .24, .12];
-  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const DX = 1.6, nx = Math.ceil((X1 - X0) / DX), nz = Math.ceil((Z1 - Z0) / DX);
+  const pos = new Float32Array((nx + 1) * (nz + 1) * 3), col = new Float32Array(pos.length), idx = [];
   for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
-    const x = X0 + i * DX, z = Z0 + j * DX, [L, d] = near(x, z), y = H(x, z, L, d), [kn, rf, en] = zones(L), k = j * (nx + 1) + i;
-    const v = vnoise(x * .9, z * .9);
-    const cK = d < 30 ? mix(ROCK2, ROCK, v) : d < 50 ? mix(ROCK, GRASS2, SS(d, 38, 50)) : mix(GRASS, GRASS2, vnoise(x * .2, z * .2));
-    const cR = d < 32 ? mix(ROCK2, ROCK, v * .7) : d < 44 ? WET : d < 72 ? SAND : mix(SAND, BUSH, SS(d, 72, 80));
-    const cE = d < 26 ? SAND : mix(SAND, BUSH, SS(d, 26, 36));
-    let c = [0, 1, 2].map(q => cK[q] * kn + cR[q] * rf + cE[q] * en);
-    if (y < .35) c = mix(c, WET, SS(.35 - y, 0, .5) * (1 - en * .5));   // wet rock and sand at the waterline
-    if (y < 0) c = mix(c, [.12, .22, .22], SS(-y, 0, 1.2));
-    const sh = .85 + vnoise(x * .35, z * .35) * .3;
-    pos.set([x, y * hs, z], k * 3); col.set(c.map(q => q * sh), k * 3); info.push([L, d]);
+    const x = X0 + i * DX, z = Z0 + j * DX, [L, d] = near(x, z), [y, c] = T(x, z, L, d), k = j * (nx + 1) + i;
+    const sh = .9 + vnoise(x * .35, z * .35) * .2;
+    pos[k * 3] = x; pos[k * 3 + 1] = y * hs; pos[k * 3 + 2] = z; col[k * 3] = c[0] * sh; col[k * 3 + 1] = c[1] * sh; col[k * 3 + 2] = c[2] * sh;
   }
+  // smooth out the seams where the nearest stretch of coast switches (e.g. round the back of the knob)
+  { const W1 = nx + 1, hh = new Float32Array((nx + 1) * (nz + 1)); for (let k = 0; k < hh.length; k++) hh[k] = pos[k * 3 + 1];
+    for (let pass = 0; pass < 4; pass++) { const h2 = hh.slice();
+      for (let j = 1; j < nz; j++) for (let i = 1; i < nx; i++) { const k = j * W1 + i; hh[k] = (h2[k] * 4 + h2[k - 1] + h2[k + 1] + h2[k - W1] + h2[k + W1]) / 8; } }
+    for (let k = 0; k < hh.length; k++) pos[k * 3 + 1] = hh[k]; }
+  const gridY = (x, z) => { const fi = CL((x - X0) / DX, 0, nx - 1e-3), fj = CL((z - Z0) / DX, 0, nz - 1e-3), i = Math.floor(fi), j = Math.floor(fj), a = fi - i, b = fj - j, W1 = nx + 1, P = (ii, jj) => pos[(jj * W1 + ii) * 3 + 1];
+    return (P(i, j) * (1 - a) + P(i + 1, j) * a) * (1 - b) + (P(i, j + 1) * (1 - a) + P(i + 1, j + 1) * a) * b; };
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + nx + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
-  scenery.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({vertexColors: true, roughness: .95, flatShading: true})));
-  const at = (L, d) => { const i = CL(Math.round((L - LA) / 1.5), 0, NCS - 1), x = cx[i] + NM[i][0] * d, z = cz[i] + NM[i][1] * d, [L2, d2] = near(x, z); return [x, z, H(x, z, L2, d2), Math.abs(d2 - d) < 3]; };
+  scenery.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({vertexColors: true, roughness: .95})));
+  const at = (L, d) => { const i = CL(Math.round((L - LA) / 1.5), 0, NCS - 1), x = cx[i] + NM[i][0] * d, z = cz[i] + NM[i][1] * d, [L2, d2] = near(x, z); return [x, z, gridY(x, z) / hs, Math.abs(d2 - d) < 3, L2, d2]; };
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), cc = new THREE.Color();
   // boulders: thick on the platform and reef edge and up the slope of the knob
   const NB_ = 1400, rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({roughness: .9, flatShading: true}), NB_);
@@ -873,22 +900,50 @@ function buildScenery(key) {
     rocks.setMatrixAt(k, m4); const b = .17 + Math.random() * .12; rocks.setColorAt(k, cc.setRGB(b + .03, b, b - .02)); k++;
   }
   rocks.count = k; scenery.add(rocks);
-  // vegetation: dense coastal bush behind the cove; low scrub and a few wind-cut trees on the knob
-  const NT = 1100, bush = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({roughness: 1, flatShading: true}), NT); k = 0;
-  for (let t = 0; t < 12000 && k < NT; t++) {
-    const L = -560 + Math.random() * 800, [kn] = zones(L), d = 40 + Math.random() * 140;
-    if (kn > .5 ? (d < 58 || Math.random() > .12) : d < (L < -330 ? 32 : 78)) continue;
-    const s = kn > .5 ? .7 + Math.random() * 1.1 : 2.2 + Math.random() * 2.6, [x, z, y, ok] = at(L, d); if (!ok) continue;
-    m4.compose(V(x, (y + s * .45) * hs, z), q.identity(), V(s, s * (kn > .5 ? .5 : .7 + Math.random() * .4), s)); bush.setMatrixAt(k, m4);
-    bush.setColorAt(k, kn > .5 ? cc.setRGB(.26 + Math.random() * .06, .31 + Math.random() * .06, .17) : cc.setRGB(.1 + Math.random() * .06, .2 + Math.random() * .08, .1 + Math.random() * .04)); k++;
+  // vegetation: low scrub along the top of the beach, in clumps and gaps, thickening into taller coastal bush behind;
+  // low scrub and a few wind-cut trees on the knob
+  const NT = 1800, bush = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({roughness: 1, flatShading: true}), NT); k = 0;
+  const R = Math.random;
+  for (let t = 0; t < 30000 && k < NT; t++) {
+    const [x, z, y, , L, d] = at(-560 + R() * 800, 20 + R() * 170), [kn] = zones(L); let kind;
+    if (kn > .5) { if (d < 58 || R() > .12) continue; kind = 0; }
+    else { const sv = d - shoreD(L) - vegS(L), clump = vnoise(L * .07, d * .07); if (sv < -4 || R() > (sv < 8 ? .45 : .95) * SS(clump + sv * .015, .2, .55)) continue; kind = sv < 8 ? 1 : 2; }
+    const s = kind === 0 ? .7 + R() * 1.1 : kind === 1 ? .6 + R() * 1.4 : 2 + R() * 3.2, sy = kind === 0 ? .5 : kind === 1 ? .5 + R() * .25 : .7 + R() * .45;
+    q.setFromEuler(e3.set(0, R() * 6, 0));
+    m4.compose(V(x, (y * hs) + s * sy * .8, z), q, V(s * (.8 + R() * .4), s * sy, s * (.8 + R() * .4))); bush.setMatrixAt(k, m4);
+    bush.setColorAt(k, kind === 0 ? cc.setRGB(.26 + R() * .06, .31 + R() * .06, .17) : kind === 1 ? cc.setRGB(.27 + R() * .1, .33 + R() * .08, .18 + R() * .05) : cc.setRGB(.09 + R() * .07, .18 + R() * .1, .09 + R() * .05)); k++;
   }
   bush.count = k; scenery.add(bush);
-  const TR = [[-20, 70], [-45, 64], [10, 76], [40, 60], [-75, 58]], trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.18, .3, 1, 6), new THREE.MeshStandardMaterial({color: 0x4a3c2e, roughness: 1}), TR.length),
-    crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({color: 0x2d4022, roughness: 1, flatShading: true}), TR.length);
-  TR.forEach(([L, d], i) => { const [x, z, y] = at(L, d), h = 5 + Math.random() * 3;
+  // a few taller trees: flat wind-cut crowns on the knob, coastal gums and she-oaks standing out of the bush behind the cove
+  const TR = [[-20, 70, 6, 3.6, 1.3], [-45, 64, 5, 3.4, 1.2], [10, 76, 7, 4, 1.4], [40, 60, 5.5, 3.2, 1.2], [-75, 58, 6, 3.4, 1.3]];
+  for (let i = 0; i < 14; i++) { const L = -140 - R() * 230; TR.push([L, shoreD(L) + vegS(L) + 12 + R() * 28, 9 + R() * 5, 2.4 + R() * 1.6, 2 + R() * 1.4]); }
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.16, .32, 1, 6), new THREE.MeshStandardMaterial({color: 0x5a4c3e, roughness: 1}), TR.length),
+    crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({color: 0x2f4426, roughness: 1, flatShading: true}), TR.length);
+  TR.forEach(([L, d, h, cw, ch], i) => { const [x, z, y] = at(L, d);
     m4.compose(V(x, (y * hs) + h / 2, z), q.identity(), V(1, h, 1)); trunk.setMatrixAt(i, m4);
-    m4.compose(V(x + 1, y * hs + h, z), q.identity(), V(3.5 + Math.random(), 1.3, 3 + Math.random())); crown.setMatrixAt(i, m4); }); // flat, wind-cut crowns
+    m4.compose(V(x + .6, y * hs + h, z), q.identity(), V(cw, ch, cw * (.8 + R() * .3))); crown.setMatrixAt(i, m4); });
   scenery.add(trunk, crown);
+  // swash: lacy foam running up and back down the cove's sand
+  { const NL2 = Math.round(300 / 1.2) /* the cove, L -440 to -140 */, ND2 = 10, wp = [], wu = [], wi = [];
+    for (let i = 0; i <= NL2; i++) for (let j = 0; j <= ND2; j++) { const L = -440 + i * 1.2, s = -8 + 12 * j / ND2, d = shoreD(L) + s, [x, z, y] = at(L, d); wp.push(x, Math.max(y + .06, .08) * hs, z); wu.push(L, s); }
+    for (let i = 0; i < NL2; i++) for (let j = 0; j < ND2; j++) { const a = i * (ND2 + 1) + j, b = a + ND2 + 1; wi.push(a, b, a + 1, b, b + 1, a + 1); }
+    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3)); wg.setAttribute('uv', new THREE.Float32BufferAttribute(wu, 2)); wg.setIndex(wi);
+    swashMat = new THREE.ShaderMaterial({transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: {uTime: {value: 0}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
+      vertexShader: `varying vec2 vLs; varying vec3 vW; void main(){ vLs = uv; vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+      fragmentShader: `uniform float uTime, uNear, uFar; uniform vec3 uFog; varying vec2 vLs; varying vec3 vW;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+        float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+1.), f.x), f.y); }
+        void main(){
+          float L = vLs.x, s = vLs.y;
+          float ph = uTime*.45 + n2(vec2(L*.02, 1.))*6.2832, run = 1.2 + 2.2*sin(ph);           // how far up the sand this swash has run
+          float edge = smoothstep(run + .4, run - .2, s + (n2(vec2(L*.6, 2.)) - .5)*.8);         // the wavy leading edge
+          float lace = n2(vec2(L*.9, s*1.6 - uTime*.6)) * n2(vec2(L*.35 + 7., s*.7));
+          float a = edge * smoothstep(-8., -3., s) * (.25 + .75*smoothstep(.12, .35, lace));
+          a = max(a, smoothstep(.5, 0., abs(s - run)) * .9);                                       // the foam line itself
+          float fd = smoothstep(uNear, uFar, length(cameraPosition - vW));
+          gl_FragColor = vec4(mix(vec3(.95,.97,.98), uFog, fd), a * .85);
+        }`});
+    const sw = new THREE.Mesh(wg, swashMat); sw.frustumCulled = false; scenery.add(sw); }
   // whitewater surging over the platform and reef, and shore break in the cove
   const NL = Math.round((300 + 380) / 1.5), ND = 14, sp = [], su = [], si = [];
   for (let i = 0; i <= NL; i++) for (let j = 0; j <= ND; j++) { const L = -380 + i * 1.5, d = -12 + 46 * j / ND, [x, z] = at(L, d); sp.push(x, .42 * hs, z); su.push(L, d); }
@@ -913,7 +968,7 @@ function buildScenery(key) {
   // the shore camera: up on the lookout behind the cove, looking back along the reef to the point
   { const [x, z] = at(-250, 85); landCam = V(x, 24, z); } // the surfing reserve lookout above the cove
 }
-let surgeMat = null; window.__scenery = scenery;
+let surgeMat = null, swashMat = null; window.__scenery = scenery;
 function setSpot(key) {
   spot = key; const S = SPOTS[key]; SPOT_HS = S.hs; C = S.C; SPOT_LAND = !!S.land; buildCurve(S); setAlpha(S); setFrame(0);
   buildWave(S.kind); buildScenery(key); ride = makeRide(seed); restart();
@@ -1376,7 +1431,7 @@ function frame(now) {
   waterMat.uniforms.uFlow.value = flow; waterMat.uniforms.uTime.value = simT;
   waterMat.uniforms.uPeel.value = -L0 / 4; oceanMesh.material.uniforms.uPeel.value = 0; // the wave's water texture is fixed to the world (4 m per unit); the open water is in world coordinates already
   for (const k of ['uFlow', 'uTime', 'uNear', 'uFar']) oceanMesh.material.uniforms[k].value = waterMat.uniforms[k].value;
-  puffs.material.uniforms.uTime.value = simT; if (curtainMat) curtainMat.uniforms.uTime.value = simT; if (surgeMat) surgeMat.uniforms.uTime.value = simT;
+  puffs.material.uniforms.uTime.value = simT; if (curtainMat) curtainMat.uniforms.uTime.value = simT; if (surgeMat) surgeMat.uniforms.uTime.value = simT; if (swashMat) swashMat.uniforms.uTime.value = simT;
   puffs.material.uniforms.uPx.value = renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360));
   puffs.material.uniforms.uNear.value = waterMat.uniforms.uNear.value; puffs.material.uniforms.uFar.value = waterMat.uniforms.uFar.value;
   // Chase cam (Kelly Slater's Pro Surfer style): low behind the tail, a little to the shore side, swinging with the board
@@ -1402,7 +1457,7 @@ function frame(now) {
   const fogN = view === 'beach' ? (landCam ? camD * .7 + 60 : 90) : view === 'free' ? 40 + orbit.dist : 40, fogF = view === 'beach' ? (landCam ? camD * 1.6 + 400 : 320) : view === 'free' ? 140 + 2.5 * orbit.dist : 140;
   const near = view === 'beach' && landCam ? 1 : .05; if (cam.near !== near) { cam.near = near; cam.updateProjectionMatrix(); }
   waterMat.uniforms.uNear.value = fogN; waterMat.uniforms.uFar.value = fogF; scene.fog.near = fogN; scene.fog.far = fogF;
-  if (surgeMat) { surgeMat.uniforms.uNear.value = fogN; surgeMat.uniforms.uFar.value = fogF; }
+  for (const m of [surgeMat, swashMat]) if (m) { m.uniforms.uNear.value = fogN; m.uniforms.uFar.value = fogF; }
   if (view === 'free') { cam.position.copy(cp); camLook.copy(rig.position).add(lookT); }
   else { if (cam.position.distanceTo(cp) > 40) cam.position.copy(cp); cam.position.lerp(cp, Math.min(1, dt * 2.2)); camLook.lerp(rig.position.clone().add(lookT), Math.min(1, dt * 3)); }
   cam.lookAt(camLook);
