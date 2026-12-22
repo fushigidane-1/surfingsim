@@ -295,3 +295,15 @@ The game can now model more than one surf spot. Snapper Rocks stays as it was. A
 - **The broken wave:** it now fades out 26–45 m behind the curl instead of ending in a wall.
 
 **Still not modelled:** several waves per set, swell lines wrapping round the knob, tide, the left on the south side, and Spookys.
+
+## The crest meets the reef at an angle (v22)
+
+**What was wrong in v21:** the wave's crest lay parallel to the reef. A crest parallel to the shore would break all along its length at once and close out. On a point break, the crest reaches the reef at an angle. The breaking point runs along the reef as the crest sweeps in, so the unbroken shoulder ahead of the surfer angles out to sea, and the whitewater behind has already rolled in over the reef. Both show in the Angourie footage (for example at 38, 95 and 107 s).
+
+**The angle:** the peel speed C is the crest speed divided by sin(angle). Crests near breaking travel at roughly 5–6 m/s and Angourie peels at about 7 m/s, which gives roughly 40–50°. Fast, hollow points sit at the low end of the usual 30–60° range, so v22 uses **35°** (`alpha` in `SPOTS`). Add `?angle=NN` to the URL to try another value (for example `…/surfingsim/?angle=25#angourie`).
+
+**How it's built:**
+- **Turning the wave:** the straight wave is turned by the angle about the breaking section, then laid along the coast (`bendV`, `rebend`).
+- **Speed over the water:** the wave frame moves along the coast, not along the crest. So the water speed is now subtracted along the coast direction (`coastDir`), and `headingAt` works in the coast's frame.
+- **Swell lines:** the Gerstner swell lines on the water are turned to lie square to the crests (`uSwell`).
+- **Snapper:** stays at 0°.

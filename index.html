@@ -80,7 +80,7 @@ body.playing .parts,body.playing .steps,body.playing .stats,body.playing #wait{d
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v21</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v22</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -394,7 +394,8 @@ const SPOT = {
 const SPIN_SIGN = 1, LEAD_K = .9, LEAD_SIGN = 1;
 // Which way the board is heading at time t (rad; regular-foot frame, before mirroring), from the path's velocity over the water
 function headingAt(t) { const e = .03, a = pathAt(t - e), b = pathAt(t + e), pa = surfPt(a.x, a.h), pb = surfPt(b.x, b.h);
-  return Math.atan2((pb.z - pa.z) / (2 * e), -((pb.x - pa.x) / (2 * e) - C)); }
+  const vx = (pb.x - pa.x) / (2 * e), vz = (pb.z - pa.z) / (2 * e); // turned into the coast's frame, where the water moves at C
+  return Math.atan2(vx * SA + vz * CA, -(vx * CA - vz * SA - C)) + ALPHA; }
 let C = 6; // how fast the wave peels along the beach, m/s (set per surf spot)
 // ---------- Surf spots ----------
 // The wave is built straight (x along the wave, z towards the shore) in a frame that travels with the breaking section.
@@ -408,11 +409,15 @@ const SPOTS = {
   // dark rock platform. Swell wraps tightly round its north-east corner (radius ~90 m), where the wave starts, then peels
   // west-north-west along a near-straight rocky reef for ~250 m, 20-30 m off the rocks, into a small sandy cove
   // (Angourie Point Beach) backed by dense coastal bush. Fast, hollow rights on E-NE swells, head high to double overhead.
-  angourie: {name: 'Angourie Point', hs: 1.2, C: 7, kind: 'barrel', land: true, Lmin: -560, Lmax: 240,
+  // The crest isn't parallel to the reef: it reaches the reef at an angle and the breaking point runs along the reef as
+  // the crest sweeps in (peel speed = crest speed / sin(angle); ~5.5 m/s crests and 7 m/s peel give ~40-50 deg). So the
+  // unbroken shoulder ahead angles out to sea and the whitewater behind has already rolled in over the reef.
+  angourie: {name: 'Angourie Point', hs: 1.2, C: 7, kind: 'barrel', land: true, Lmin: -560, Lmax: 240, alpha: 35,
     kappa: L => L > 0 ? 1 / 90 : 1 / 900 + (1 / 90 - 1 / 900) * SS(L, -40, 0)}, // curvature of the breaking line, 1/m (+L back round the point)
 };
 const CDL = .5;
-let CURVE = null, L0 = 0; const F = {x: 0, z: 0, p: 0, c: 1, s: 0};
+let CURVE = null, L0 = 0, ALPHA = 0, CA = 1, SA = 0;
+function setAlpha(S) { const q = new URLSearchParams(location.search).get('angle'); ALPHA = (S.land && q !== null ? +q : S.alpha || 0) * Math.PI / 180; /* ?angle=30 to try another crest angle */ CA = Math.cos(ALPHA); SA = Math.sin(ALPHA); } const F = {x: 0, z: 0, p: 0, c: 1, s: 0};
 function buildCurve(S) { // the breaking line in world metres: starts at the take-off (origin, heading +x = back towards the point)
   if (!S.kappa) { CURVE = null; return; }
   const n = Math.round((S.Lmax - S.Lmin) / CDL) + 1, i0 = Math.round(-S.Lmin / CDL), ph = new Float64Array(n), gx = new Float64Array(n), gz = new Float64Array(n);
@@ -429,10 +434,15 @@ function curveAt(L) { // [x, z, heading] of the breaking line at L (straight on 
   _g[0] = gx[i] + (gx[i + 1] - gx[i]) * a; _g[1] = gz[i] + (gz[i + 1] - gz[i]) * a; _g[2] = ph[i] + (ph[i + 1] - ph[i]) * a; return _g;
 }
 function setFrame(L) { L0 = L; const g = curveAt(L); F.x = g[0]; F.z = g[1]; F.p = g[2]; F.c = Math.cos(g[2]); F.s = Math.sin(g[2]); }
-let spot = /angourie/i.test(location.hash) ? 'angourie' : 'snapper', SPOT_HS = SPOTS[spot].hs, SPOT_LAND = !!SPOTS[spot].land; C = SPOTS[spot].C; buildCurve(SPOTS[spot]);
+let spot = /angourie/i.test(location.hash) ? 'angourie' : 'snapper', SPOT_HS = SPOTS[spot].hs, SPOT_LAND = !!SPOTS[spot].land; C = SPOTS[spot].C; buildCurve(SPOTS[spot]); setAlpha(SPOTS[spot]);
 // Straight wave frame -> the scene, with the wave's leading edge at L0 on the breaking line (scales the height too)
+// (the wave is first turned by the spot's crest angle about the breaking section, then laid along the coast)
 function bendV(v) {
-  v.y *= SPOT_HS; if (!CURVE) return v;
+  v.y *= SPOT_HS; const xr = v.x * CA - v.z * SA, zr = v.x * SA + v.z * CA; v.x = xr; v.z = zr;
+  return bendC(v);
+}
+function bendC(v) { // coast-aligned straight frame -> scene (no crest angle)
+  if (!CURVE) return v;
   const g = curveAt(L0 + v.x), a = g[2] - F.p, ca = Math.cos(a), sa = Math.sin(a), ex = g[0] - F.x, ez = g[1] - F.z, z = v.z;
   v.x = ex * F.c + ez * F.s - z * sa; v.z = -ex * F.s + ez * F.c + z * ca; return v;
 }
@@ -440,15 +450,16 @@ const bendA = (x, y, z) => [x, y * SPOT_HS, z]; // geometry is built straight an
 const bendables = [];
 function addBendable(g) { const e = {attr: g.attributes.position, P: g.attributes.position.array.slice()}; if (g.attributes.normal) { e.nAttr = g.attributes.normal; e.N = g.attributes.normal.array.slice(); } bendables.push(e); }
 function rebend() {
-  if (!CURVE) return; // a straight coast: the frame only slides along it and the wave keeps its shape
+  if (!CURVE && !ALPHA) return; // a straight coast with the crest along it: the frame only slides and the wave keeps its shape
   for (const e of bendables) {
     const P = e.P, A = e.attr.array, N = e.N, B = e.nAttr && e.nAttr.array;
-    let lx = NaN, ca = 1, sa = 0, ox = 0, oz = 0;
     for (let i = 0; i < P.length; i += 3) {
-      const x = P[i], z = P[i + 2];
-      if (x !== lx) { lx = x; const g = curveAt(L0 + x), a = g[2] - F.p, ex = g[0] - F.x, ez = g[1] - F.z; ca = Math.cos(a); sa = Math.sin(a); ox = ex * F.c + ez * F.s; oz = -ex * F.s + ez * F.c; }
+      const x0 = P[i], z0 = P[i + 2], x = x0 * CA - z0 * SA, z = x0 * SA + z0 * CA; // turned by the crest angle
+      let a = ALPHA, ox = x, oz = 0;
+      if (CURVE) { const g = curveAt(L0 + x), ex = g[0] - F.x, ez = g[1] - F.z; a += g[2] - F.p; ox = ex * F.c + ez * F.s; oz = -ex * F.s + ez * F.c; }
+      const ca = Math.cos(a - ALPHA), sa = Math.sin(a - ALPHA);
       A[i] = ox - z * sa; A[i + 1] = P[i + 1]; A[i + 2] = oz + z * ca;
-      if (B) { const nx = N[i], nz = N[i + 2]; B[i] = nx * ca - nz * sa; B[i + 1] = N[i + 1]; B[i + 2] = nx * sa + nz * ca; }
+      if (B) { const nx = N[i], nz = N[i + 2], c2 = Math.cos(a), s2 = Math.sin(a); B[i] = nx * c2 - nz * s2; B[i + 1] = N[i + 1]; B[i + 2] = nx * s2 + nz * c2; }
     }
     e.attr.needsUpdate = true; if (B) e.nAttr.needsUpdate = true;
   }
@@ -510,12 +521,13 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.Shader
 // Water shader: fresnel sky reflection, backlit green where the wave is thin, scrolling foam and streaks
 const waterMat = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
-  uniforms: {uL2E: {value: new THREE.Matrix4()}, uEarthUv: {value: 0}, uTime: {value: 0}, uAmp: {value: .3}, uFlow: {value: 0}, uPeel: {value: 0}, uSun: {value: SUN}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
+  uniforms: {uL2E: {value: new THREE.Matrix4()}, uEarthUv: {value: 0}, uSwell: {value: 0}, uTime: {value: 0}, uAmp: {value: .3}, uFlow: {value: 0}, uPeel: {value: 0}, uSun: {value: SUN}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
   vertexShader: `attribute float foam; attribute float thin;
-    uniform float uTime, uAmp, uEarthUv; uniform mat4 uL2E;
+    uniform float uTime, uAmp, uEarthUv, uSwell; uniform mat4 uL2E;
     varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying float vFoam; varying float vThin;
     // Gerstner swell: rolling waves heading for the beach, with a cross-chop
     void gw(vec2 D, float A, float L, vec2 p, inout vec3 d, inout vec3 n) {
+      D = vec2(D.x*cos(uSwell) - D.y*sin(uSwell), D.x*sin(uSwell) + D.y*cos(uSwell)); // swell lines square to the crests
       float k = 6.2832 / L, c = sqrt(9.8 / k), f = k * (dot(D, p) - c * uTime), a = A * uAmp, Q = .6;
       d += vec3(Q*a*D.x*cos(f), a*sin(f), Q*a*D.y*cos(f));
       n -= vec3(D.x*k*a*cos(f), Q*k*a*sin(f), D.y*k*a*cos(f));
@@ -903,7 +915,7 @@ function buildScenery(key) {
 }
 let surgeMat = null; window.__scenery = scenery;
 function setSpot(key) {
-  spot = key; const S = SPOTS[key]; SPOT_HS = S.hs; C = S.C; SPOT_LAND = !!S.land; buildCurve(S); setFrame(0);
+  spot = key; const S = SPOTS[key]; SPOT_HS = S.hs; C = S.C; SPOT_LAND = !!S.land; buildCurve(S); setAlpha(S); setFrame(0);
   buildWave(S.kind); buildScenery(key); ride = makeRide(seed); restart();
   $('spot').textContent = 'Spot: ' + S.name; $('wtype').textContent = WNAME[waveKind];
   history.replaceState(null, '', key === 'snapper' ? location.pathname + location.search : '#' + key);
@@ -1285,6 +1297,7 @@ let last = performance.now(), flow = 0, simT = 0, rail = 0; const camLook = V(-5
 const _M = new THREE.Matrix4();
 function placeWave() {
   setFrame(-C * T); rebend();
+  waterMat.uniforms.uSwell.value = oceanMesh.material.uniforms.uSwell.value = (CURVE ? curveAt(-60)[2] : 0) + ALPHA;
   _M.set(F.c, 0, -F.s, F.x, 0, 1, 0, 0, F.s, 0, F.c, F.z, 0, 0, 0, 1); // wave frame -> world metres
   waterMat.uniforms.uL2E.value.copy(_M);
   landGroup.matrix.copy(_M).invert(); landGroup.matrixWorldNeedsUpdate = true;
@@ -1320,7 +1333,8 @@ function frame(now) {
   const p0 = pathAt(T - e), p1 = pathAt(T + e), p2 = pathAt(T + 2 * e);
   const pos = W(pa.x, pa.h);
   const peelDir = W(pa.x + .3, pa.h).sub(W(pa.x - .3, pa.h)).normalize(); // along the wave, towards the curl (bends round the point)
-  const vel = (a, b) => W(b.x, b.h).sub(W(a.x, a.h)).divideScalar(2 * e).addScaledVector(peelDir, -C);
+  const coastDir = (() => { const q = surfPt(pa.x, pa.h), xr = q.x * CA - q.z * SA, zr = q.x * SA + q.z * CA, d = bendC(V(xr + .3, 0, zr)).sub(bendC(V(xr - .3, 0, zr))).normalize(); d.x *= dir; return d; })(); // the way the wave travels along the coast
+  const vel = (a, b) => W(b.x, b.h).sub(W(a.x, a.h)).divideScalar(2 * e).addScaledVector(coastDir, -C);
   const v0 = vel(p0, p1), v1 = vel(pa, p2);
   // The board points where it's going, but it can't flick round instantly when it nearly stops at the lip: its
   // direction is the speed-weighted average of where it's heading over the surrounding ~0.4 s, so the pivot spreads out
