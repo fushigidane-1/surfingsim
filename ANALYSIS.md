@@ -266,3 +266,32 @@ The game can now model more than one surf spot. Snapper Rocks stays as it was. A
 - the left on the south side of the point;
 - tide;
 - how the wave's shape changes with swell direction, which is more hollow the more northerly the swell.
+
+## Angourie rebuilt: the wave travels along the coast (v21)
+
+**What was wrong in v20:** the land was laid out in the wave's frame and bent with it, so it travelled along with the breaking section. Only the water texture streamed. In reality the wave sweeps along a fixed coast at the peel speed, so seen from the rider the rocks slide past at about 7 m/s. The v20 point was also the wrong shape: a single curve of radius 140 m with a 9 m rock face, which is not what Angourie looks like.
+
+**New sources:**
+- **Shore footage:** "Angourie Point 03 January 2023" by Surfing Pills (YouTube `y_Tvia8J8eo`, 4 min 49 s), sampled every 11 s, plus close looks at 3, 26, 38, 84, 95, 107, 118, 153, 199 and 269 s. It is filmed from the shore and lookout north-west of the point, looking south-east, with the wave peeling towards the camera.
+- **Satellite:** Google Maps satellite around 29.4815° S, 153.3655° E at about 1 m per pixel.
+
+**What they show:**
+- **The point:** a round knob about 150–200 m across, ringed by a wide, flat, dark rock platform about a metre above the water. The platform is scattered with boulders, and a short rocky slope climbs to a low grass-topped crown (roughly 10–12 m) with a few flat, wind-cut trees. It is not a cliff.
+- **The wave line:** waves wrap tightly round the knob's north-east corner, with a radius of about 70–90 m (the heading turns about 50° in 60 m). From there the wave peels west-north-west along a near-straight low reef for about 250–300 m, about 20–30 m off the rocks. That stretch curves gently, about 20° over 290 m, so its radius is about 750 m.
+- **The end of the ride:** a small sandy cove, Angourie Point Beach, sits behind the reef with dense coastal bush behind it. The wave runs out where the cove's beach swings out towards it.
+- **Whitewater:** it surges over the platform and reef the whole time, not just behind the wave.
+
+**How v21 builds it:**
+- **The breaking line:** each spot now has a breaking line in world metres, set by its curvature by distance along the coast (`kappa(L)`). For Angourie this is 1/90 m⁻¹ round the corner (L > 0, the take-off at L = 0). It eases to 1/900 m⁻¹ over the next 40 m and stays there down the reef. Snapper is straight.
+- **Fixed world, moving wave frame:** the land, open water and swell are fixed in the world. The wave's frame sits at L0 = −C·T on the line, so it starts at the take-off and moves down the line at the peel speed. Every frame, the straight wave is bent onto that stretch of the line: the wave, foam, lip curtain and rider (`rebend`, `bendV`). The land and water are then placed by the inverse transform (`placeWave`). The rocks, swell and water texture therefore slide past the rider at the peel speed, and the wave changes curvature as it leaves the corner.
+- **Water:** the open water is in world coordinates for its swell and texture. Its ripples slosh about but no longer drift. The wave's own water texture is also fixed to the world (`uPeel = −L0/4`), and the Gerstner swell on both is worked out in world metres.
+- **Land:** built on a 2 m world grid. Each point is placed by its distance from the waterline (25 m inside the wave line, swinging out to 6 m at the cove's end) and how far along the coast it is.
+  - On the knob: platform, rocky slope, grassy crown.
+  - Down the reef: a low reef mostly awash, a wet gutter, the cove's sand, then bush.
+  - At the end: beach, then bush.
+  - Instanced on top: about 1,400 boulders, 1,100 bushes and scrub clumps, and 5 flat-crowned trees.
+  - A whitewater ribbon surges over the platform and reef.
+- **Shore camera:** stands on the surfing-reserve lookout behind the cove, 24 m up, fixed in the world. It pans and zooms to keep a frame about 24 m tall around the rider, which gives the footage's long-lens look across the reef.
+- **The broken wave:** it now fades out 26–45 m behind the curl instead of ending in a wall.
+
+**Still not modelled:** several waves per set, swell lines wrapping round the knob, tide, the left on the south side, and Spookys.

@@ -80,7 +80,7 @@ body.playing .parts,body.playing .steps,body.playing .stats,body.playing #wait{d
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v20</div>
+<div id="ver" style="position:fixed;right:16px;top:16px;background:rgba(6,34,46,.74);color:#fff;font:700 15px Overpass,system-ui,sans-serif;padding:6px 12px;border-radius:10px;z-index:5">v21</div>
 
 <div class="hud">
   <div class="next" id="phase">Next move</div>
@@ -397,19 +397,62 @@ function headingAt(t) { const e = .03, a = pathAt(t - e), b = pathAt(t + e), pa 
   return Math.atan2((pb.z - pa.z) / (2 * e), -((pb.x - pa.x) / (2 * e) - C)); }
 let C = 6; // how fast the wave peels along the beach, m/s (set per surf spot)
 // ---------- Surf spots ----------
-// The wave is built straight (x along the wave, z towards the shore). A spot can bend it round a point (radius R, metres:
-// the breaking line curves towards the land the further down the line it goes, as a point break wraps), scale its height,
-// set its peel speed and add the land around it.
+// The wave is built straight (x along the wave, z towards the shore) in a frame that travels with the breaking section.
+// A spot gives the line the wave breaks along (its curvature, by metres along the coast), the land, the peel speed and
+// the wave height. The world (land, open water, swell) stays put: each frame the straight wave is bent onto the stretch
+// of that line the breaking section has reached, so the wave sweeps along the coast at the peel speed and the land and
+// the water slide past the surfer the way they do in real footage.
 const SPOTS = {
-  snapper: {name: 'Snapper Rocks', R: Infinity, hs: 1, C: 6, kind: 'barrel'},
-  // Angourie Point, NSW (29.48 S, 153.37 E): a right-hand point break that wraps round a boulder-lined headland and
-  // peels north-west along its rock edge into a small bay. Fast, powerful, hollow on E-NE swells; good at head high to
-  // double overhead. Measured from satellite imagery and drone footage (see ANALYSIS.md).
-  angourie: {name: 'Angourie Point', R: 140, hs: 1.2, C: 7, kind: 'barrel'},
+  snapper: {name: 'Snapper Rocks', hs: 1, C: 6, kind: 'barrel'},
+  // Angourie Point, NSW (29.48 S, 153.37 E). From satellite imagery: a round, grass-topped knob ringed by a wide, flat,
+  // dark rock platform. Swell wraps tightly round its north-east corner (radius ~90 m), where the wave starts, then peels
+  // west-north-west along a near-straight rocky reef for ~250 m, 20-30 m off the rocks, into a small sandy cove
+  // (Angourie Point Beach) backed by dense coastal bush. Fast, hollow rights on E-NE swells, head high to double overhead.
+  angourie: {name: 'Angourie Point', hs: 1.2, C: 7, kind: 'barrel', land: true, Lmin: -560, Lmax: 240,
+    kappa: L => L > 0 ? 1 / 90 : 1 / 900 + (1 / 90 - 1 / 900) * SS(L, -40, 0)}, // curvature of the breaking line, 1/m (+L back round the point)
 };
-let spot = /angourie/i.test(location.hash) ? 'angourie' : 'snapper', SPOT_R = SPOTS[spot].R, SPOT_HS = SPOTS[spot].hs; C = SPOTS[spot].C;
-function bendV(v) { v.y *= SPOT_HS; if (!isFinite(SPOT_R)) return v; const r = SPOT_R - v.z, f = v.x / SPOT_R; v.x = r * Math.sin(f); v.z = SPOT_R - r * Math.cos(f); return v; }
-const bendA = (x, y, z) => { const v = bendV(V(x, y, z)); return [v.x, v.y, v.z]; };
+const CDL = .5;
+let CURVE = null, L0 = 0; const F = {x: 0, z: 0, p: 0, c: 1, s: 0};
+function buildCurve(S) { // the breaking line in world metres: starts at the take-off (origin, heading +x = back towards the point)
+  if (!S.kappa) { CURVE = null; return; }
+  const n = Math.round((S.Lmax - S.Lmin) / CDL) + 1, i0 = Math.round(-S.Lmin / CDL), ph = new Float64Array(n), gx = new Float64Array(n), gz = new Float64Array(n);
+  for (let i = i0 + 1; i < n; i++) { ph[i] = ph[i - 1] + S.kappa(S.Lmin + (i - .5) * CDL) * CDL; const a = (ph[i] + ph[i - 1]) / 2; gx[i] = gx[i - 1] + Math.cos(a) * CDL; gz[i] = gz[i - 1] + Math.sin(a) * CDL; }
+  for (let i = i0 - 1; i >= 0; i--) { ph[i] = ph[i + 1] - S.kappa(S.Lmin + (i + .5) * CDL) * CDL; const a = (ph[i] + ph[i + 1]) / 2; gx[i] = gx[i + 1] - Math.cos(a) * CDL; gz[i] = gz[i + 1] - Math.sin(a) * CDL; }
+  CURVE = {Lmin: S.Lmin, n, ph, gx, gz};
+}
+const _g = [0, 0, 0];
+function curveAt(L) { // [x, z, heading] of the breaking line at L (straight on past the ends)
+  if (!CURVE) { _g[0] = L; _g[1] = 0; _g[2] = 0; return _g; }
+  const {n, ph, gx, gz} = CURVE, f = (L - CURVE.Lmin) / CDL;
+  if (f <= 0 || f >= n - 1) { const k = f <= 0 ? 0 : n - 1, d = L - (CURVE.Lmin + k * CDL); _g[0] = gx[k] + Math.cos(ph[k]) * d; _g[1] = gz[k] + Math.sin(ph[k]) * d; _g[2] = ph[k]; return _g; }
+  const i = Math.floor(f), a = f - i;
+  _g[0] = gx[i] + (gx[i + 1] - gx[i]) * a; _g[1] = gz[i] + (gz[i + 1] - gz[i]) * a; _g[2] = ph[i] + (ph[i + 1] - ph[i]) * a; return _g;
+}
+function setFrame(L) { L0 = L; const g = curveAt(L); F.x = g[0]; F.z = g[1]; F.p = g[2]; F.c = Math.cos(g[2]); F.s = Math.sin(g[2]); }
+let spot = /angourie/i.test(location.hash) ? 'angourie' : 'snapper', SPOT_HS = SPOTS[spot].hs, SPOT_LAND = !!SPOTS[spot].land; C = SPOTS[spot].C; buildCurve(SPOTS[spot]);
+// Straight wave frame -> the scene, with the wave's leading edge at L0 on the breaking line (scales the height too)
+function bendV(v) {
+  v.y *= SPOT_HS; if (!CURVE) return v;
+  const g = curveAt(L0 + v.x), a = g[2] - F.p, ca = Math.cos(a), sa = Math.sin(a), ex = g[0] - F.x, ez = g[1] - F.z, z = v.z;
+  v.x = ex * F.c + ez * F.s - z * sa; v.z = -ex * F.s + ez * F.c + z * ca; return v;
+}
+const bendA = (x, y, z) => [x, y * SPOT_HS, z]; // geometry is built straight and bent every frame (see rebend)
+const bendables = [];
+function addBendable(g) { const e = {attr: g.attributes.position, P: g.attributes.position.array.slice()}; if (g.attributes.normal) { e.nAttr = g.attributes.normal; e.N = g.attributes.normal.array.slice(); } bendables.push(e); }
+function rebend() {
+  if (!CURVE) return; // a straight coast: the frame only slides along it and the wave keeps its shape
+  for (const e of bendables) {
+    const P = e.P, A = e.attr.array, N = e.N, B = e.nAttr && e.nAttr.array;
+    let lx = NaN, ca = 1, sa = 0, ox = 0, oz = 0;
+    for (let i = 0; i < P.length; i += 3) {
+      const x = P[i], z = P[i + 2];
+      if (x !== lx) { lx = x; const g = curveAt(L0 + x), a = g[2] - F.p, ex = g[0] - F.x, ez = g[1] - F.z; ca = Math.cos(a); sa = Math.sin(a); ox = ex * F.c + ez * F.s; oz = -ex * F.s + ez * F.c; }
+      A[i] = ox - z * sa; A[i + 1] = P[i + 1]; A[i + 2] = oz + z * ca;
+      if (B) { const nx = N[i], nz = N[i + 2]; B[i] = nx * ca - nz * sa; B[i + 1] = N[i + 1]; B[i + 2] = nx * sa + nz * ca; }
+    }
+    e.attr.needsUpdate = true; if (B) e.nAttr.needsUpdate = true;
+  }
+}
 function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 // Build one ride: the surfer stays in the pocket and does each move where it belongs on the wave
 function makeRide(seed, kind = waveKind) {
@@ -447,7 +490,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
 const HORIZON = new THREE.Color(0xc3c7d1); // overcast grey-lavender, as in the footage
 scene.fog = new THREE.Fog(HORIZON, 40, 140);
-const cam = new THREE.PerspectiveCamera(55, 1, .05, 400);
+const cam = new THREE.PerspectiveCamera(55, 1, .05, 1500);
 const SUN = V(-.35, .42, -.84).normalize(); // low, behind the wave: lights the crest from behind
 scene.add(new THREE.HemisphereLight(0xe6f8ff, 0x0b4f6c, 1.5));
 const key = new THREE.DirectionalLight(0xfff2d8, 2.0); key.position.set(4, 7, 9); scene.add(key);
@@ -467,9 +510,9 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.Shader
 // Water shader: fresnel sky reflection, backlit green where the wave is thin, scrolling foam and streaks
 const waterMat = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
-  uniforms: {uTime: {value: 0}, uAmp: {value: .3}, uFlow: {value: 0}, uPeel: {value: 0}, uSun: {value: SUN}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
+  uniforms: {uL2E: {value: new THREE.Matrix4()}, uEarthUv: {value: 0}, uTime: {value: 0}, uAmp: {value: .3}, uFlow: {value: 0}, uPeel: {value: 0}, uSun: {value: SUN}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
   vertexShader: `attribute float foam; attribute float thin;
-    uniform float uTime, uAmp;
+    uniform float uTime, uAmp, uEarthUv; uniform mat4 uL2E;
     varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying float vFoam; varying float vThin;
     // Gerstner swell: rolling waves heading for the beach, with a cross-chop
     void gw(vec2 D, float A, float L, vec2 p, inout vec3 d, inout vec3 n) {
@@ -477,14 +520,17 @@ const waterMat = new THREE.ShaderMaterial({
       d += vec3(Q*a*D.x*cos(f), a*sin(f), Q*a*D.y*cos(f));
       n -= vec3(D.x*k*a*cos(f), Q*k*a*sin(f), D.y*k*a*cos(f));
     }
-    void main(){ vec4 w = modelMatrix*vec4(position,1.);
+    // The swell lives in the world (fixed to the land), not in the wave's moving frame: uL2E takes this mesh's
+    // coordinates to world metres, and the displacement comes back the same way
+    void main(){ vec3 pe = (uL2E*vec4(position,1.)).xyz;
       vec3 d = vec3(0.), n = vec3(0., 1., 0.);
-      gw(normalize(vec2(.1, 1.)), .16, 22., w.xz, d, n); gw(normalize(vec2(-.35, 1.)), .09, 13., w.xz, d, n);
-      gw(normalize(vec2(.5, 1.)), .05, 8., w.xz, d, n); gw(normalize(vec2(.9, .4)), .03, 6., w.xz, d, n);
-      w.xyz += d;
-      vW = w.xyz; vN = normalize(normalize(mat3(modelMatrix)*normal) + vec3(n.x, 0., n.z));
-      vUv = uv; vFoam = foam; vThin = thin; gl_Position = projectionMatrix*viewMatrix*w; }`,
-  fragmentShader: `uniform float uTime, uFlow, uPeel, uNear, uFar; uniform vec3 uSun, uFog;
+      gw(normalize(vec2(.1, 1.)), .16, 22., pe.xz, d, n); gw(normalize(vec2(-.35, 1.)), .09, 13., pe.xz, d, n);
+      gw(normalize(vec2(.5, 1.)), .05, 8., pe.xz, d, n); gw(normalize(vec2(.9, .4)), .03, 6., pe.xz, d, n);
+      mat3 E2L = transpose(mat3(uL2E));
+      vec4 w = modelMatrix*vec4(position + E2L*d, 1.);
+      vW = w.xyz; vN = normalize(mat3(modelMatrix)*(normalize(normal) + E2L*vec3(n.x, 0., n.z)));
+      vUv = uEarthUv > .5 ? vec2(pe.x, -pe.z) / 5. : uv; vFoam = foam; vThin = thin; gl_Position = projectionMatrix*viewMatrix*w; }`,
+  fragmentShader: `uniform float uTime, uFlow, uPeel, uNear, uFar, uEarthUv; uniform vec3 uSun, uFog;
     varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying float vFoam; varying float vThin;
     float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
     float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
@@ -496,7 +542,7 @@ const waterMat = new THREE.ShaderMaterial({
       // The wave peels along the beach through still water: in the wave's frame (which this scene is drawn in) the
       // water's texture streams towards the breaking part at the peel speed, so the surfer's speed over the water reads true
       vec2 wu = vec2(vUv.x - uPeel, vUv.y);
-      vec2 q = wu*3. + vec2(0., -uFlow);
+      vec2 q = wu*3. + (uEarthUv > .5 ? vec2(.25*sin(uTime*.5), .25*cos(uTime*.37)) : vec2(0., -uFlow)); // open water sloshes about but doesn't drift
       float a = fbm(q), bx = fbm(q + vec2(.06,0.)), by = fbm(q + vec2(0.,.06));
       N = normalize(N + vec3(a-bx, 0., a-by)*3.);
       if (dot(N, Vd) < 0.) N = -N;
@@ -522,14 +568,16 @@ const waterMat = new THREE.ShaderMaterial({
 });
 
 const world = new THREE.Group(); scene.add(world);
-let oceanMesh;
+// Everything fixed to the earth (land, open water): placed each frame from where the wave frame is on the coast
+const landGroup = new THREE.Group(); landGroup.matrixAutoUpdate = false; world.add(landGroup);
+const scenery = new THREE.Group(); landGroup.add(scenery);
+let oceanMesh; const OCEAN_STEP = 700 / 300;
 // Open ocean around the wave
 {
-  const g = new THREE.PlaneGeometry(500, 500, 220, 220); g.rotateX(-Math.PI/2);
-  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i)*100, uv.getY(i)*100);
+  const g = new THREE.PlaneGeometry(700, 700, 300, 300); g.rotateX(-Math.PI/2);
   g.setAttribute('foam', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
   g.setAttribute('thin', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
-  oceanMesh = new THREE.Mesh(g, waterMat.clone()); oceanMesh.material.uniforms.uAmp.value = 1; world.add(oceanMesh);
+  oceanMesh = new THREE.Mesh(g, waterMat.clone()); oceanMesh.material.uniforms.uAmp.value = 1; oceanMesh.material.uniforms.uEarthUv.value = 1; oceanMesh.frustumCulled = false; landGroup.add(oceanMesh);
 }
 // The wave: a cross-section profile swept along X. It peels: open shoulder far ahead (-X), lip throwing near the surfer, whitewater behind (+X).
 // Profiles are (z, y) control points. A = flat water → face → crest → lip, B = crest → back of the wave.
@@ -583,13 +631,13 @@ const colsA = []; // wave cross-sections, one per step along the wave
 function strip(P0, P1, P2, NR, isA) {
   const pos = [], uv = [], foam = [], thin = [], idx = [];
   for (let i = 0; i <= NX; i++) {
-    const x = XS + (XE - XS) * i / NX, c = curlAt(x), taper = SS(x, -95, -48);
+    const x = XS + (XE - XS) * i / NX, c = curlAt(x), taper = SS(x, -95, -48), tail = 1 - SS(x, 26, 45); // the broken wave fades out behind
     const curve = blendP(P0, P1, P2, c, isA);
     let arc = 0, prev = null;
     const col = [];
     for (let j = 0; j < NR; j++) {
       const t = j / (NR - 1), pt = curve.getPoint(t);
-      let y = pt.y * taper;
+      let y = pt.y * taper * (.2 + .8 * tail);
       if (c > 1) y += (c - 1) * (.32 * (Math.sin(x * 1.7 + pt.x * 2.3) * .5 + Math.sin(x * 4.1 - pt.x * 3.7) * .3 + .2 * Math.sin(x * .9 - pt.x)) + .2) * SS(t, .05, .3); // foam pile (the billows are sprites)
       const z = pt.x;
       if (prev) arc += Math.hypot(z - prev[0], y - prev[1]);
@@ -598,10 +646,10 @@ function strip(P0, P1, P2, NR, isA) {
       const brk = Math.min(1, Math.max(0, c - 1));
       if (isA) {
         const spill = waveKind === 'crumble' ? SS(c, .7, 1) * SS(t, .78 - .3 * SS(c, .7, 1.1), .86) : SS(c, .8, 1) * SS(t, .94, 1);
-        foam.push(Math.max(brk * (t > .12 ? 1 : t / .12), spill, (1 - brk) * (1 - SS(t, .05, .2)) * .55)); // breaking crest; old foam lying in the trough
+        foam.push(Math.max(brk * (t > .12 ? 1 : t / .12), spill, (1 - brk) * (1 - SS(t, .05, .2)) * .55) * (.35 + .65 * tail)); // breaking crest; old foam lying in the trough
         thin.push((Math.exp(-(((t - .7) / .08) ** 2)) * .8 + (t > .72 ? Math.min(1, c) * (waveKind === 'barrel' ? .95 : .6) : 0)) * (1 - brk) * taper); // the thrown lip is thin and lit from behind
       } else {
-        foam.push(brk * (1 - t) * .8);
+        foam.push(brk * (1 - t) * .8 * (.35 + .65 * tail));
         thin.push(Math.exp(-((t / .18) ** 2)) * (1 - brk) * taper);
       }
       col.push([z, y]);
@@ -620,8 +668,8 @@ function strip(P0, P1, P2, NR, isA) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('foam', new THREE.Float32BufferAttribute(foam, 1));
   g.setAttribute('thin', new THREE.Float32BufferAttribute(thin, 1));
-  g.setIndex(idx); g.computeVertexNormals();
-  waveGroup.add(new THREE.Mesh(g, waterMat));
+  g.setIndex(idx); g.computeVertexNormals(); addBendable(g);
+  const m = new THREE.Mesh(g, waterMat); m.frustumCulled = false; waveGroup.add(m);
 }
 // ---------- Whitewater, lip curtain and crest mist: soft billowing sprites animated on the GPU ----------
 // Modelled on the footage: a tall pile of bright, cloud-like foam with soft blue-grey shadows right beside the pocket,
@@ -638,7 +686,7 @@ function makePuffs(list) {
   list.forEach((p, i) => { base.set(bendA(p.b.x, p.b.y, p.b.z), i * 3); seed.set([Math.random(), p.size, p.kind, p.rate], i * 4); });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(base, 3));
-  g.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
+  g.setAttribute('seed', new THREE.BufferAttribute(seed, 4)); addBendable(g);
   const m = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
     uniforms: {uTime: {value: 0}, uPx: {value: 800}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}, uSun: {value: SUN}},
@@ -686,15 +734,16 @@ let puffs, curtainMat = null;
 function buildWave(kind) {
 waveKind = kind; setProfiles(kind); curtainMat = null;
 for (const o of [...waveGroup.children]) { waveGroup.remove(o); o.geometry && o.geometry.dispose(); }
+bendables.length = 0;
 colsA.length = 0; tips.length = 0;
 strip(PA0, PA1, PA2, NA, true);
 strip(PB0, PB1, PB2, NB, false);
 const puffList = [];
-for (let k = 0; k < (isFinite(SPOT_R) ? 3600 : 2600); k++) { // the whitewater pile, from just behind the pocket back along the broken wave (on a point, all the way back to the tip)
-  const x = (kind === 'barrel' ? 1.2 : -.5) + Math.pow(Math.random(), 1.6) * (isFinite(SPOT_R) ? 40 : 26), c = curlAt(x); if (c < 1.02) continue; // on a barrel the foam ball sits at the back of the tube, leaving it open
+for (let k = 0; k < (SPOT_LAND ? 3600 : 2600); k++) { // the whitewater pile, from just behind the pocket back along the broken wave (on a point, all the way back to the tip)
+  const x = (kind === 'barrel' ? 1.2 : -.5) + Math.pow(Math.random(), 1.6) * (SPOT_LAND ? 40 : 26), c = curlAt(x); if (c < 1.02) continue; // on a barrel the foam ball sits at the back of the tube, leaving it open
   const front = .4 + .6 * SS(x, 0, 6); // the leading edge of the whitewater is a low bore (Kelly lands in it and stays visible); it builds behind
   const b = colAt(x, .12 + Math.random() * .62 * front); b.y += .1;
-  puffList.push({b, size: (.7 + Math.random() * 1.1 * Math.min(1, c - .9)) * front, kind: 0, rate: .35 + Math.random() * .4});
+  puffList.push({b, size: (.7 + Math.random() * 1.1 * Math.min(1, c - .9)) * front * (1 - .7 * SS(x, 24, 40)), kind: 0, rate: .35 + Math.random() * .4});
 }
 for (let k = 0; k < (kind === 'barrel' ? 320 : 0); k++) { // where the lip lands: explosion at the base of the curtain, behind the tube
   const x = -.8 + Math.random() * 4; const tip = colAt(x, 1); const b = V(x, .15 + Math.random() * .2, tip.z + .2 + Math.random() * .3);
@@ -710,7 +759,7 @@ for (let k = 0; k < (kind === 'crumble' ? 900 : 0); k++) { // crumbling crest: f
   const b = colAt(x, .76 + Math.random() * .04);
   puffList.push({b, size: .3 + Math.random() * .5, kind: 3, rate: .45 + Math.random() * .3});
 }
-puffs = makePuffs(puffList); waveGroup.add(puffs);
+puffs = makePuffs(puffList); puffs.frustumCulled = false; waveGroup.add(puffs);
 // The lip's curtain (barrelling waves only): a translucent sheet falling from the lip tip to the base where it explodes
 if (kind === 'barrel') {
   const NXC = 60, NR = 10, pos = [], uv = [], idx = [], edge = [];
@@ -722,7 +771,7 @@ if (kind === 'barrel') {
     }
   }
   for (let i = 0; i < NXC; i++) for (let j = 0; j < NR; j++) { const a = i * (NR + 1) + j, b = a + NR + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('edge', new THREE.Float32BufferAttribute(edge, 1)); g.setIndex(idx);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('edge', new THREE.Float32BufferAttribute(edge, 1)); g.setIndex(idx); addBendable(g);
   curtainMat = new THREE.ShaderMaterial({transparent: true, depthWrite: false, side: THREE.DoubleSide,
     uniforms: {uTime: {value: 0}, uFog: {value: HORIZON}},
     vertexShader: `attribute float edge; varying float vEdge; varying vec2 vUv; void main(){ vUv = uv; vEdge = edge; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
@@ -736,77 +785,125 @@ if (kind === 'barrel') {
         float a = mix(.0, .95, white) * smoothstep(0., .08, vUv.y) * (1. - smoothstep(.9, 1., vUv.y)) * vEdge; // fades out at both ends, no hard edge
         gl_FragColor = vec4(c, a);
       }`});
-  waveGroup.add(new THREE.Mesh(g, curtainMat));
+  const cm = new THREE.Mesh(g, curtainMat); cm.frustumCulled = false; waveGroup.add(cm);
 }
 }
 buildWave('barrel');
 // ---------- The land around a spot ----------
-// Angourie, laid out in the wave's straight frame (x along the wave, + towards the point; z towards the shore), then
-// bent round the point with the wave. From satellite imagery: a boulder shelf lines the inside of the wave the whole
-// way; above it a steep rocky edge climbs to the grassy headland (roughly 10 m), whose tip the wave wraps round; down
-// the line the rocks give way to a short, steep sandy bay backed by dunes and bush.
-const landGroup = new THREE.Group(); world.add(landGroup);
-let landH = () => -5;
+// Built in world metres (fixed to the earth), around the breaking line from buildCurve. Angourie, from satellite imagery
+// and shore footage: round the corner where the wave starts, a wide, flat, dark rock platform a metre or so above the
+// water, scattered with boulders, climbs over a short rocky slope to the low, grass-topped knob of the headland (about
+// 10-12 m) with a few wind-cut trees. Down the line the platform becomes a low reef, mostly awash, with a small sandy
+// cove behind it and dense coastal bush behind that; the wave runs out where the cove's beach swings out to meet it.
+let landCam = null; // where the shore camera stands (world metres), like the footage filmed from the rocks beyond the cove
 function hash2(x, z) { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); }
 function vnoise(x, z) { const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, u = fx * fx * (3 - 2 * fx), w = fz * fz * (3 - 2 * fz);
   const a = hash2(xi, zi), b = hash2(xi + 1, zi), c = hash2(xi, zi + 1), d = hash2(xi + 1, zi + 1); return a + (b - a) * u + (c - a) * w + (a - b - c + d) * u * w; }
 function buildScenery(key) {
-  for (const o of [...landGroup.children]) { landGroup.remove(o); o.geometry && o.geometry.dispose(); }
-  landH = () => -5;
+  for (const o of [...scenery.children]) { scenery.remove(o); o.geometry && o.geometry.dispose(); }
+  landCam = null;
   if (key !== 'angourie') return;
-  const coastZ = x => 17.5 - SS(x, 26, 46) * 36 + (vnoise(x * .15, 3) - .5) * 1.5;     // the shore; at the tip of the point the rocks run out across where the wave starts
-  const rocky = x => SS(x, -48, -22);                                                          // 1 along the headland, 0 in the bay
-  const H = (x, z) => {
-    const d = z - coastZ(x), r = rocky(x), n = vnoise(x * .2, z * .2) - .5, n2 = vnoise(x * .6, z * .6) - .5;
-    if (d < 0) return -1.2 + d * .2;
-    const head = d < 7 ? -.3 + d * .18 + n2 * .9 : d < 16 ? .96 + (d - 7) * .95 + n * 1.5 : 9.5 + n * 1.6 + SS(d, 40, 90) * 2;   // shelf, rock face, plateau
-    const bay = d < 14 ? d * .13 + n2 * .1 : 1.8 + (d - 14) * .22 + n * 1.2;                                                         // sand beach, then dunes and bush
-    return head * r + Math.min(bay, 8) * (1 - r);
+  const S = SPOTS[key], hs = SPOT_HS;
+  // The waterline: so far inside the breaking line (m), by L. The cove's beach swings out to meet the wave at the end.
+  const off = L => (L > -250 ? 25 : 25 - 19 * SS(L, -250, -340)) + (vnoise(L * .08, 7) - .5) * 5;
+  const LA = S.Lmin + 20, LB = S.Lmax - 10, NCS = Math.round((LB - LA) / 1.5) + 1, cx = new Float64Array(NCS), cz = new Float64Array(NCS), cl = new Float64Array(NCS);
+  for (let i = 0; i < NCS; i++) { const L = LA + i * 1.5, g = curveAt(L), o = off(L); cl[i] = L; cx[i] = g[0] - Math.sin(g[2]) * o; cz[i] = g[1] + Math.cos(g[2]) * o; }
+  const nrm = i => { const a = Math.max(0, i - 1), b = Math.min(NCS - 1, i + 1), tx = cx[b] - cx[a], tz = cz[b] - cz[a], l = Math.hypot(tx, tz); return [-tz / l, tx / l]; };
+  const NM = Array.from({length: NCS}, (_, i) => nrm(i));
+  // nearest waterline point: returns [L, d] (d = metres inland, negative = out in the water)
+  const near = (x, z) => {
+    let bi = 0, bd = 1e18;
+    for (let i = 0; i < NCS; i += 8) { const d = (x - cx[i]) ** 2 + (z - cz[i]) ** 2; if (d < bd) { bd = d; bi = i; } }
+    for (let i = Math.max(0, bi - 8); i <= Math.min(NCS - 1, bi + 8); i++) { const d = (x - cx[i]) ** 2 + (z - cz[i]) ** 2; if (d < bd) { bd = d; bi = i; } }
+    return [cl[bi], (x - cx[bi]) * NM[bi][0] + (z - cz[bi]) * NM[bi][1]];
   };
-  landH = (x, z) => H(x, z) * SPOT_HS;
-  // terrain
-  const X0 = -125, X1 = 95, Z0 = -26, Z1 = 140, DX = 1.6, nx = Math.round((X1 - X0) / DX), nz = Math.round((Z1 - Z0) / DX);
-  const pos = [], col = [], idx = [];
-  const ROCK = [.3, .27, .24], ROCK2 = [.2, .19, .18], GRASS = [.37, .5, .24], SAND = [.86, .79, .62], BUSH = [.2, .33, .18];
+  const zones = L => { const knob = SS(L, -115, -60), end = 1 - SS(L, -330, -270); return [knob, Math.max(0, 1 - knob - end), end]; };
+  const H = (x, z, L, d) => {
+    const [kn, rf, en] = zones(L), n = vnoise(x * .15, z * .15) - .5, n2 = vnoise(x * .5, z * .5) - .5;
+    if (d < 0) return Math.max(-6, (en > .5 ? -.4 + d * .06 : -.5 + d * .22) + n2 * .4);
+    const knob = d < 26 ? .25 + d * .035 + n2 * .6 + n * .4 : d < 52 ? 1.2 + (d - 26) * .34 + n * 1.2 : 10 + 2 * SS(d, 52, 100) + n * 1.4;   // platform, rocky slope, grassy top
+    const reef = d < 30 ? .05 + n2 * .7 + n * .3 : d < 44 ? -.3 + n2 * .2 : d < 74 ? .15 + (d - 44) * .08 : 2.5 + Math.min(12, (d - 74) * .22) + n * 2; // reef, wet gutter, cove sand, bush
+    const beach = d < 28 ? d * .08 + n2 * .05 : 2.2 + Math.min(10, (d - 28) * .2) + n * 1.5;
+    return knob * kn + reef * rf + beach * en;
+  };
+  // terrain on a world grid round the coast
+  let X0 = 1e9, X1 = -1e9, Z0 = 1e9, Z1 = -1e9;
+  for (let i = 0; i < NCS; i += 4) for (const k of [-25, 160]) { const x = cx[i] + NM[i][0] * k, z = cz[i] + NM[i][1] * k; X0 = Math.min(X0, x); X1 = Math.max(X1, x); Z0 = Math.min(Z0, z); Z1 = Math.max(Z1, z); }
+  const DX = 2, nx = Math.ceil((X1 - X0) / DX), nz = Math.ceil((Z1 - Z0) / DX);
+  const pos = new Float32Array((nx + 1) * (nz + 1) * 3), col = new Float32Array(pos.length), idx = [], info = [];
+  const ROCK = [.27, .24, .21], ROCK2 = [.17, .16, .15], WET = [.11, .11, .11], GRASS = [.47, .48, .3], GRASS2 = [.36, .42, .24], SAND = [.86, .79, .62], BUSH = [.13, .24, .12];
   const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
   for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
-    const x = X0 + i * DX, z = Z0 + j * DX, y = H(x, z), d = z - coastZ(x), r = rocky(x);
-    const slope = Math.abs(H(x, z + .8) - H(x, z - .8)) / 1.6;
-    let c = r > .5 ? (d < 16 ? mix(ROCK2, ROCK, vnoise(x * .9, z * .9)) : mix(GRASS, ROCK, SS(slope, .3, .8))) : (d < 14 ? SAND : mix(SAND, BUSH, SS(d, 14, 22)));
-    if (y < 0) c = mix(c, [.12, .2, .2], SS(-y, 0, 1));
-    const sh = .85 + vnoise(x * .35, z * .35) * .3; c = c.map(v => v * sh);
-    pos.push(...bendA(x, y, z)); col.push(...c);
+    const x = X0 + i * DX, z = Z0 + j * DX, [L, d] = near(x, z), y = H(x, z, L, d), [kn, rf, en] = zones(L), k = j * (nx + 1) + i;
+    const v = vnoise(x * .9, z * .9);
+    const cK = d < 30 ? mix(ROCK2, ROCK, v) : d < 50 ? mix(ROCK, GRASS2, SS(d, 38, 50)) : mix(GRASS, GRASS2, vnoise(x * .2, z * .2));
+    const cR = d < 32 ? mix(ROCK2, ROCK, v * .7) : d < 44 ? WET : d < 72 ? SAND : mix(SAND, BUSH, SS(d, 72, 80));
+    const cE = d < 26 ? SAND : mix(SAND, BUSH, SS(d, 26, 36));
+    let c = [0, 1, 2].map(q => cK[q] * kn + cR[q] * rf + cE[q] * en);
+    if (y < .35) c = mix(c, WET, SS(.35 - y, 0, .5) * (1 - en * .5));   // wet rock and sand at the waterline
+    if (y < 0) c = mix(c, [.12, .22, .22], SS(-y, 0, 1.2));
+    const sh = .85 + vnoise(x * .35, z * .35) * .3;
+    pos.set([x, y * hs, z], k * 3); col.set(c.map(q => q * sh), k * 3); info.push([L, d]);
   }
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + nx + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
-  landGroup.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({vertexColors: true, roughness: .95, flatShading: true})));
-  // boulders along the inside of the wave and round the tip ("boulder-lined"; the "life and death" rocks at the end)
-  const NB_ = 900, rg = new THREE.IcosahedronGeometry(1, 0), rm = new THREE.MeshStandardMaterial({roughness: .9, flatShading: true});
-  const rocks = new THREE.InstancedMesh(rg, rm, NB_), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), cc = new THREE.Color();
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  scenery.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({vertexColors: true, roughness: .95, flatShading: true})));
+  const at = (L, d) => { const i = CL(Math.round((L - LA) / 1.5), 0, NCS - 1), x = cx[i] + NM[i][0] * d, z = cz[i] + NM[i][1] * d, [L2, d2] = near(x, z); return [x, z, H(x, z, L2, d2), Math.abs(d2 - d) < 3]; };
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), cc = new THREE.Color();
+  // boulders: thick on the platform and reef edge and up the slope of the knob
+  const NB_ = 1400, rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({roughness: .9, flatShading: true}), NB_);
   let k = 0;
-  for (let tries = 0; tries < 6000 && k < NB_; tries++) {
-    const x = -55 + Math.random() * 115, r = rocky(x); if (Math.random() > r) continue;
-    const z = coastZ(x) - 1.5 + Math.random() * 9, s = (.3 + Math.pow(Math.random(), 2) * 1.0) * (z - coastZ(x) < 0 ? .8 : 1);
-    const p = bendV(V(x, H(x, z) * .6 + s * .15, z)); p.x *= 1;
+  for (let t = 0; t < 9000 && k < NB_; t++) {
+    const L = -300 + Math.random() * 520, [kn, rf] = zones(L), d = -5 + Math.random() * (kn > .5 ? 50 : 34); if (kn + rf < Math.random()) continue;
+    const s = (.25 + Math.pow(Math.random(), 2.2) * 1.3) * (d < 4 ? 1.2 : 1), [x, z, y, ok] = at(L, d); if (!ok) continue;
     q.setFromEuler(e3.set(Math.random() * 3, Math.random() * 3, Math.random() * 3));
-    m4.compose(p, q, V(s * (.8 + Math.random() * .5), s * (.55 + Math.random() * .4), s * (.8 + Math.random() * .5)));
-    rocks.setMatrixAt(k, m4); rocks.setColorAt(k, cc.setRGB(.22 + Math.random() * .12, .2 + Math.random() * .09, .17 + Math.random() * .07)); k++;
+    m4.compose(V(x, (Math.max(y, -.3) + s * .2) * hs, z), q, V(s * (.8 + Math.random() * .5), s * (.5 + Math.random() * .35), s * (.8 + Math.random() * .5)));
+    rocks.setMatrixAt(k, m4); const b = .17 + Math.random() * .12; rocks.setColorAt(k, cc.setRGB(b + .03, b, b - .02)); k++;
   }
-  rocks.count = k; landGroup.add(rocks);
-  // pandanus and coastal bush on the headland, banksia scrub and bush behind the bay
-  const NT = 420, tg = new THREE.IcosahedronGeometry(1, 1), tm = new THREE.MeshStandardMaterial({roughness: 1, flatShading: true});
-  const trees = new THREE.InstancedMesh(tg, tm, NT); k = 0;
-  for (let tries = 0; tries < 4000 && k < NT; tries++) {
-    const x = -120 + Math.random() * 200, z = coastZ(x) + 14 + Math.random() * 110, d = z - coastZ(x), r = rocky(x);
-    if (r > .5 ? (Math.random() > .35 || d < 55) : d < 22) continue;   // the headland is mostly grass with clumps; the bay is backed by bush
-    const s = 1.4 + Math.random() * 2.2, p = bendV(V(x, H(x, z) + s * .7, z));
-    m4.compose(p, q.identity(), V(s, s * (.8 + Math.random() * .5), s)); trees.setMatrixAt(k, m4);
-    trees.setColorAt(k, cc.setRGB(.13 + Math.random() * .08, .24 + Math.random() * .1, .12 + Math.random() * .05)); k++;
+  rocks.count = k; scenery.add(rocks);
+  // vegetation: dense coastal bush behind the cove; low scrub and a few wind-cut trees on the knob
+  const NT = 1100, bush = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({roughness: 1, flatShading: true}), NT); k = 0;
+  for (let t = 0; t < 12000 && k < NT; t++) {
+    const L = -560 + Math.random() * 800, [kn] = zones(L), d = 40 + Math.random() * 140;
+    if (kn > .5 ? (d < 58 || Math.random() > .12) : d < (L < -330 ? 32 : 78)) continue;
+    const s = kn > .5 ? .7 + Math.random() * 1.1 : 2.2 + Math.random() * 2.6, [x, z, y, ok] = at(L, d); if (!ok) continue;
+    m4.compose(V(x, (y + s * .45) * hs, z), q.identity(), V(s, s * (kn > .5 ? .5 : .7 + Math.random() * .4), s)); bush.setMatrixAt(k, m4);
+    bush.setColorAt(k, kn > .5 ? cc.setRGB(.26 + Math.random() * .06, .31 + Math.random() * .06, .17) : cc.setRGB(.1 + Math.random() * .06, .2 + Math.random() * .08, .1 + Math.random() * .04)); k++;
   }
-  trees.count = k; landGroup.add(trees);
+  bush.count = k; scenery.add(bush);
+  const TR = [[-20, 70], [-45, 64], [10, 76], [40, 60], [-75, 58]], trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.18, .3, 1, 6), new THREE.MeshStandardMaterial({color: 0x4a3c2e, roughness: 1}), TR.length),
+    crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({color: 0x2d4022, roughness: 1, flatShading: true}), TR.length);
+  TR.forEach(([L, d], i) => { const [x, z, y] = at(L, d), h = 5 + Math.random() * 3;
+    m4.compose(V(x, (y * hs) + h / 2, z), q.identity(), V(1, h, 1)); trunk.setMatrixAt(i, m4);
+    m4.compose(V(x + 1, y * hs + h, z), q.identity(), V(3.5 + Math.random(), 1.3, 3 + Math.random())); crown.setMatrixAt(i, m4); }); // flat, wind-cut crowns
+  scenery.add(trunk, crown);
+  // whitewater surging over the platform and reef, and shore break in the cove
+  const NL = Math.round((300 + 380) / 1.5), ND = 14, sp = [], su = [], si = [];
+  for (let i = 0; i <= NL; i++) for (let j = 0; j <= ND; j++) { const L = -380 + i * 1.5, d = -12 + 46 * j / ND, [x, z] = at(L, d); sp.push(x, .42 * hs, z); su.push(L, d); }
+  for (let i = 0; i < NL; i++) for (let j = 0; j < ND; j++) { const a = i * (ND + 1) + j, b = a + ND + 1; si.push(a, b, a + 1, b, b + 1, a + 1); }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); sg.setAttribute('uv', new THREE.Float32BufferAttribute(su, 2)); sg.setIndex(si);
+  surgeMat = new THREE.ShaderMaterial({transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: {uTime: {value: 0}, uFog: {value: HORIZON}, uNear: {value: 40}, uFar: {value: 140}},
+    vertexShader: `varying vec2 vLd; varying vec3 vW; void main(){ vLd = uv; vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `uniform float uTime, uNear, uFar; uniform vec3 uFog; varying vec2 vLd; varying vec3 vW;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+      float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+1.), f.x), f.y); }
+      float fbm(vec2 p){ float s = 0., a = .5; for(int i=0;i<4;i++){ s += a*n2(p); p = p*2.03 + 17.1; a *= .5; } return s; }
+      void main(){
+        float L = vLd.x, d = vLd.y;
+        float surge = .5 + .5*sin(uTime*.55 - d*.12 + n2(vec2(L*.03, 3.))*6.);           // sets of surges washing in over the rocks
+        float f = fbm(vec2(L*.12, d*.25 - uTime*.25)) + surge*.35 - smoothstep(-2., 30., d)*.25;
+        float a = smoothstep(.55, .8, f) * smoothstep(-12., -6., d) * (1. - smoothstep(24., 34., d));
+        vec3 c = mix(vec3(.75,.8,.82), vec3(.97,.98,.99), smoothstep(.6, .9, f));
+        float fd = smoothstep(uNear, uFar, length(cameraPosition - vW));
+        gl_FragColor = vec4(mix(c, uFog, fd), a * .9);
+      }`});
+  const surge = new THREE.Mesh(sg, surgeMat); surge.frustumCulled = false; scenery.add(surge);
+  // the shore camera: up on the lookout behind the cove, looking back along the reef to the point
+  { const [x, z] = at(-250, 85); landCam = V(x, 24, z); } // the surfing reserve lookout above the cove
 }
+let surgeMat = null; window.__scenery = scenery;
 function setSpot(key) {
-  spot = key; const S = SPOTS[key]; SPOT_R = S.R; SPOT_HS = S.hs; C = S.C;
+  spot = key; const S = SPOTS[key]; SPOT_HS = S.hs; C = S.C; SPOT_LAND = !!S.land; buildCurve(S); setFrame(0);
   buildWave(S.kind); buildScenery(key); ride = makeRide(seed); restart();
   $('spot').textContent = 'Spot: ' + S.name; $('wtype').textContent = WNAME[waveKind];
   history.replaceState(null, '', key === 'snapper' ? location.pathname + location.search : '#' + key);
@@ -1183,11 +1280,23 @@ if (location.hash === '#phone') document.body.classList.add('phone');
 addEventListener('resize', resize); resize();
 
 let last = performance.now(), flow = 0, simT = 0, rail = 0; const camLook = V(-5, 1.5, 0);
+// Where the breaking section has got to along the coast: it starts at the take-off (L = 0) and peels down the line at C.
+// Bend the wave onto that stretch of the coast and put the land and open water where they are relative to it.
+const _M = new THREE.Matrix4();
+function placeWave() {
+  setFrame(-C * T); rebend();
+  _M.set(F.c, 0, -F.s, F.x, 0, 1, 0, 0, F.s, 0, F.c, F.z, 0, 0, 0, 1); // wave frame -> world metres
+  waterMat.uniforms.uL2E.value.copy(_M);
+  landGroup.matrix.copy(_M).invert(); landGroup.matrixWorldNeedsUpdate = true;
+  const s = OCEAN_STEP; oceanMesh.position.set(Math.round(F.x / s) * s, 0, Math.round(F.z / s) * s); // keeps its vertices on a fixed world grid
+  oceanMesh.material.uniforms.uL2E.value.makeTranslation(oceanMesh.position.x, 0, oceanMesh.position.z);
+}
 function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   const tsec = now / 1000;
   if (mode === 'cam') track(now);
   if (!paused || mode === 'play') { step(dt); if (!paused) { flow += dt * (.15 + speed * 1.4); simT += dt * speed; } }
+  placeWave();
   const gp = ghostPose(); window.__gp = gp;
   let up = null;
   if (mode === 'cam') up = userPose; else if (mode === 'demo') up = demoPose(); else if (mode === 'play') up = gp; // in play mode the expert's body is yours: draw it solid
@@ -1251,9 +1360,9 @@ function frame(now) {
 
   world.scale.x = goofy ? -1 : 1;
   waterMat.uniforms.uFlow.value = flow; waterMat.uniforms.uTime.value = simT;
-  waterMat.uniforms.uPeel.value = simT * C / 4; oceanMesh.material.uniforms.uPeel.value = simT * C / 5; // wave uv: 4 m per unit; ocean: 5 m
+  waterMat.uniforms.uPeel.value = -L0 / 4; oceanMesh.material.uniforms.uPeel.value = 0; // the wave's water texture is fixed to the world (4 m per unit); the open water is in world coordinates already
   for (const k of ['uFlow', 'uTime', 'uNear', 'uFar']) oceanMesh.material.uniforms[k].value = waterMat.uniforms[k].value;
-  puffs.material.uniforms.uTime.value = simT; if (curtainMat) curtainMat.uniforms.uTime.value = simT;
+  puffs.material.uniforms.uTime.value = simT; if (curtainMat) curtainMat.uniforms.uTime.value = simT; if (surgeMat) surgeMat.uniforms.uTime.value = simT;
   puffs.material.uniforms.uPx.value = renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360));
   puffs.material.uniforms.uNear.value = waterMat.uniforms.uNear.value; puffs.material.uniforms.uFar.value = waterMat.uniforms.uFar.value;
   // Chase cam (Kelly Slater's Pro Surfer style): low behind the tail, a little to the shore side, swinging with the board
@@ -1265,19 +1374,23 @@ function frame(now) {
   const orbitOff = V(Math.sin(orbit.yaw) * Math.cos(orbit.pitch), Math.sin(orbit.pitch), Math.cos(orbit.yaw) * Math.cos(orbit.pitch)).multiplyScalar(orbit.dist);
   const cp = view === 'free' ? (() => { const c = rig.position.clone().add(V(0, 1, 0)).add(orbitOff); c.y = Math.max(c.y, .8); return c; })()
     : view === 'line' ? rig.position.clone().addScaledVector(off, 4.6).setY(rig.position.y * .45 + 1.25)
-    : view === 'beach' ? (() => { const land = spot !== 'snapper', b = bendV(V(pa.x + 3, (land ? 34 : 4.2) / SPOT_HS, land ? 80 : 58)); b.x *= dir; return b; })() // filmed from the shore on a long lens, like the footage
+    : view === 'beach' ? (landCam ? (() => { const b = landCam.clone().applyMatrix4(landGroup.matrix); b.x *= dir; return b; })() // standing on the rocks, panning with the rider on a long lens
+      : (() => { const b = bendV(V(pa.x + 3, 4.2 / SPOT_HS, 58)); b.x *= dir; return b; })()) // filmed from the shore on a long lens, like the footage
     : rig.position.clone().add(V(0, 2.2, 5.2));
   const lookT = view === 'free' ? V(0, 1, 0) : view === 'line' ? off.clone().multiplyScalar(-3).add(V(0, 1.0, 0)) : view === 'beach' ? V(dir * (window.__look ?? 1.2), .9 - rig.position.y * .35, 0) : V(0, 1.4, -2);
-  let fov = view === 'beach' ? (window.__fov || 6.5) : view === 'free' ? 45 : 55; // long lens from the beach
+  const camD = cp.distanceTo(rig.position); // long lens: keep the frame ~24 m tall around the rider so the point and reef show
+  let fov = view === 'beach' ? (window.__fov || (landCam ? CL(2 * Math.atan(12 / camD) * 180 / Math.PI, 1.2, 12) : 6.5)) : view === 'free' ? 45 : 55; // long lens from the beach, zoomed to keep the rider framed
   if (cam.aspect < 1) { // portrait: keep enough width to see the rider and the wave around them
     const hf = 2 * Math.atan(Math.tan(fov * Math.PI / 360) * 16 / 9) * (view === 'beach' ? .45 : .8);
     fov = Math.min(view === 'beach' ? 24 : 95, 2 * Math.atan(Math.tan(hf / 2) / cam.aspect) * 180 / Math.PI);
   }
   if (Math.abs(cam.fov - fov) > .01) { const jump = Math.abs(cam.fov - fov) > 5; cam.fov = fov; cam.updateProjectionMatrix(); if (jump) cam.position.copy(cp); }
-  const fogN = view === 'beach' ? 90 : view === 'free' ? 40 + orbit.dist : 40, fogF = view === 'beach' ? 320 : view === 'free' ? 140 + 2.5 * orbit.dist : 140;
+  const fogN = view === 'beach' ? (landCam ? camD * .7 + 60 : 90) : view === 'free' ? 40 + orbit.dist : 40, fogF = view === 'beach' ? (landCam ? camD * 1.6 + 400 : 320) : view === 'free' ? 140 + 2.5 * orbit.dist : 140;
+  const near = view === 'beach' && landCam ? 1 : .05; if (cam.near !== near) { cam.near = near; cam.updateProjectionMatrix(); }
   waterMat.uniforms.uNear.value = fogN; waterMat.uniforms.uFar.value = fogF; scene.fog.near = fogN; scene.fog.far = fogF;
+  if (surgeMat) { surgeMat.uniforms.uNear.value = fogN; surgeMat.uniforms.uFar.value = fogF; }
   if (view === 'free') { cam.position.copy(cp); camLook.copy(rig.position).add(lookT); }
-  else { cam.position.lerp(cp, Math.min(1, dt * 2.2)); camLook.lerp(rig.position.clone().add(lookT), Math.min(1, dt * 3)); }
+  else { if (cam.position.distanceTo(cp) > 40) cam.position.copy(cp); cam.position.lerp(cp, Math.min(1, dt * 2.2)); camLook.lerp(rig.position.clone().add(lookT), Math.min(1, dt * 3)); }
   cam.lookAt(camLook);
   renderer.render(scene, cam);
   renderer.autoClear = false; cam.layers.set(1); scene.overrideMaterial = XRAY; const fg = scene.fog; scene.fog = null;
